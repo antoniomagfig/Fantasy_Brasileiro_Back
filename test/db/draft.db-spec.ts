@@ -1,0 +1,910 @@
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { SignJWT } from 'jose';
+import type pg from 'pg';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import type { DraftClock as DraftClockType } from '../../src/draft/draft.clock.js';
+import {
+  allowedPositions,
+  countPositions,
+  type Position,
+  slotForPick,
+} from '../../src/draft/draft-rules.js';
+import { FORMATIONS, type FormationCode } from '../../src/sports/formations.js';
+import {
+  asUser,
+  connect,
+  createAuthUser,
+  type Fixture,
+  seedLeague,
+  seedSports,
+  testDatabaseUrl,
+} from './helpers.js';
+
+const JWT_SECRET = 'segredo-de-teste-com-mais-de-32-caracteres!!';
+
+async function token(sub: string) {
+  return new SignJWT({ role: 'authenticated' })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject(sub)
+    .setAudience('authenticated')
+    .setIssuedAt()
+    .setExpirationTime('1h')
+    .sign(new TextEncoder().encode(JWT_SECRET));
+}
+
+/** Sobe uma instância da API (o relógio só liga com clockMs > 0). */
+async function bootApp(clockMs = 0) {
+  process.env.DATABASE_URL = testDatabaseUrl();
+  process.env.SUPABASE_JWT_SECRET = JWT_SECRET;
+  process.env.DRAFT_CLOCK_MS = String(clockMs);
+  delete process.env.SUPABASE_URL;
+  delete process.env.SYNC_CRON;
+  // O ConfigModule lê o ambiente quando o módulo é avaliado: módulos novos
+  // para cada instância, como um processo novo.
+  vi.resetModules();
+  const { AppModule } = await import('../../src/app.module.js');
+  const { DraftClock } = await import('../../src/draft/draft.clock.js');
+  const moduleRef = await Test.createTestingModule({
+    imports: [AppModule],
+  }).compile();
+  const app = moduleRef.createNestApplication<INestApplication<App>>();
+  await app.init();
+  return { app, clock: app.get<DraftClockType>(DraftClock) };
+}
+
+interface State {
+  status: string;
+  currentPick: {
+    pickNo: number;
+    round: number;
+    teamId: string;
+    deadline: string | null;
+  } | null;
+  order: {
+    slot: number;
+    teamId: string;
+    ownerId: string | null;
+    autoDraft: boolean;
+  }[];
+  picks: {
+    pickNo: number;
+    teamId: string;
+    playerId: string;
+    position: Position;
+    madeBy: string;
+  }[];
+  totalPicks: number;
+  serverNow: string;
+  pausedRemainingMs: number | null;
+}
+
+describe('draft ao vivo (banco)', () => {
+  let app: INestApplication<App>;
+  let clock: DraftClockType;
+  let db: pg.Client;
+  let http: ReturnType<typeof request>;
+  let fx: Fixture;
+  /** 12 usuários: u0 é o comissário. */
+  const users: { id: string; auth: string }[] = [];
+  const auth = (i: number) => ({ Authorization: `Bearer ${users[i]!.auth}` });
+
+  beforeAll(async () => {
+    ({ app, clock } = await bootApp(0));
+    http = request(app.getHttpServer());
+    db = await connect();
+    for (let i = 0; i < 13; i++) {
+      const id = await createAuthUser(db, `u${i}`);
+      users.push({ id, auth: await token(id) });
+    }
+    // 400 jogadores (80 por posição) com pontos da temporada anterior
+    // distintos, para a escolha automática ter uma ordem conhecida.
+    fx = await seedSports(db, 400);
+    await db.query(
+      `update players set prev_season_points = (random() * 200)::numeric(7,2)
+        where season_id = $1`,
+      [fx.seasonId],
+    );
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await db.end();
+  });
+
+  /** Liga com n times (u0 comissário + u1..u(n-1)). */
+  async function league(n: number, opts: { pickSeconds?: number } = {}) {
+    const owners = users.slice(1, n).map((u) => u.id);
+    const l = await seedLeague(db, fx, users[0]!.id, owners, { size: 12 });
+    if (opts.pickSeconds) {
+      await db.query('update leagues set pick_seconds = $2 where id = $1', [
+        l.leagueId,
+        opts.pickSeconds,
+      ]);
+    }
+    return l;
+  }
+
+  const state = async (leagueId: string, as = 0): Promise<State> =>
+    (await http.get(`/v1/leagues/${leagueId}/draft`).set(auth(as)).expect(200))
+      .body as State;
+
+  const start = (leagueId: string) =>
+    http.post(`/v1/leagues/${leagueId}/draft/start`).set(auth(0));
+
+  /** Índice do usuário dono do time na vez. */
+  const ownerOnClock = (s: State) => {
+    const team = s.order.find((o) => o.teamId === s.currentPick!.teamId)!;
+    return users.findIndex((u) => u.id === team.ownerId);
+  };
+
+  /** Prazo vencido além da tolerância (o relógio já pode agir). */
+  const expire = (leagueId: string, seconds = 5) =>
+    db.query(
+      `update drafts set pick_deadline = now() - make_interval(secs => $2)
+        where league_id = $1`,
+      [leagueId, seconds],
+    );
+
+  /** Um jogador livre que cabe no elenco do time na vez. */
+  async function freePlayerFor(s: State, offset = 0): Promise<string> {
+    const mine = s.picks
+      .filter((p) => p.teamId === s.currentPick!.teamId)
+      .map((p) => p.position);
+    const allowed = allowedPositions(countPositions(mine), mine.length);
+    const { rows } = await db.query<{ id: string }>(
+      `select p.id from players p
+        where p.season_id = $1 and p.position = any($2::player_position[])
+          and not (p.id = any($3::uuid[]))
+        order by random() limit 1 offset $4`,
+      [fx.seasonId, allowed, s.picks.map((p) => p.playerId), offset],
+    );
+    return rows[0]!.id;
+  }
+
+  const messages = async (leagueId: string) =>
+    (
+      await db.query<{ event: string; payload: Record<string, unknown> }>(
+        `select event, payload from realtime.messages
+          where topic = $1 order by id`,
+        [`draft:${leagueId}`],
+      )
+    ).rows;
+
+  // -------------------------------------------------------------------------
+
+  describe('agendar e começar', () => {
+    it('só o comissário marca; data no passado é recusada', async () => {
+      const { leagueId } = await league(4);
+      const future = new Date(Date.now() + 3_600_000).toISOString();
+      await http
+        .put(`/v1/leagues/${leagueId}/draft`)
+        .set(auth(1))
+        .send({ scheduledAt: future })
+        .expect(403);
+      await http
+        .put(`/v1/leagues/${leagueId}/draft`)
+        .set(auth(0))
+        .send({ scheduledAt: '2020-01-01T00:00:00Z' })
+        .expect(400)
+        .expect((r) => expect(r.body.code).toBe('SCHEDULE_IN_PAST'));
+      const res = await http
+        .put(`/v1/leagues/${leagueId}/draft`)
+        .set(auth(0))
+        .send({ scheduledAt: future })
+        .expect(200);
+      expect(res.body).toMatchObject({ status: 'scheduled', order: [] });
+      expect(new Date(res.body.scheduledAt).toISOString()).toBe(future);
+      // Quem é de fora não vê o draft.
+      await http.get(`/v1/leagues/${leagueId}/draft`).set(auth(12)).expect(404);
+      expect((await messages(leagueId)).map((m) => m.event)).toEqual([
+        'draft_scheduled',
+      ]);
+    });
+
+    it('antes de marcar: not_scheduled', async () => {
+      const { leagueId } = await league(4);
+      expect((await state(leagueId)).status).toBe('not_scheduled');
+    });
+
+    it('com menos de 4 times não começa', async () => {
+      const { leagueId } = await league(3);
+      await start(leagueId)
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('NOT_ENOUGH_TEAMS'));
+    });
+
+    it('começar sorteia a ordem, fecha a liga e abre a primeira vez', async () => {
+      const { leagueId, teamIds } = await league(6, { pickSeconds: 30 });
+      const res = await start(leagueId).expect(200);
+      const s = res.body as State;
+      expect(s.status).toBe('live');
+      expect(s.totalPicks).toBe(6 * 18);
+      expect(s.order.map((o) => o.slot)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(s.order.map((o) => o.teamId).sort()).toEqual([...teamIds].sort());
+      expect(s.currentPick).toMatchObject({ pickNo: 1, round: 1 });
+      expect(s.currentPick!.teamId).toBe(s.order[0]!.teamId);
+      const left =
+        new Date(s.currentPick!.deadline!).getTime() -
+        new Date(s.serverNow).getTime();
+      expect(left).toBeGreaterThan(28_000);
+      expect(left).toBeLessThanOrEqual(30_000);
+
+      const { rows } = await db.query(
+        'select status, size from leagues where id = $1',
+        [leagueId],
+      );
+      expect(rows[0]).toEqual({ status: 'drafting', size: 6 });
+      await start(leagueId)
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('DRAFT_ALREADY_STARTED'));
+      // Ninguém entra com o draft andando.
+      const { rows: inv } = await db.query(
+        'select invite_code from leagues where id = $1',
+        [leagueId],
+      );
+      await http
+        .post('/v1/leagues/join')
+        .set(auth(12))
+        .send({ inviteCode: inv[0].invite_code, teamName: 'Atrasado' })
+        .expect(409);
+      const events = await messages(leagueId);
+      expect(events.map((e) => e.event)).toEqual(['draft_started']);
+      expect(events[0]!.payload).toMatchObject({
+        leagueId,
+        status: 'live',
+        version: 1,
+        currentPick: { pickNo: 1 },
+      });
+    });
+
+    it('o relógio começa o draft na hora marcada', async () => {
+      const { leagueId } = await league(4);
+      await http
+        .put(`/v1/leagues/${leagueId}/draft`)
+        .set(auth(0))
+        .send({ scheduledAt: new Date(Date.now() + 60_000).toISOString() })
+        .expect(200);
+      await db.query(
+        `update drafts set scheduled_at = now() - interval '1 second' where league_id = $1`,
+        [leagueId],
+      );
+      await clock.tick();
+      const s = await state(leagueId);
+      expect(s.status).toBe('live');
+      expect(s.order).toHaveLength(4);
+    });
+
+    it('na hora marcada sem times suficientes: desmarca e avisa', async () => {
+      const { leagueId } = await league(2);
+      await http
+        .put(`/v1/leagues/${leagueId}/draft`)
+        .set(auth(0))
+        .send({ scheduledAt: new Date(Date.now() + 60_000).toISOString() })
+        .expect(200);
+      await db.query(
+        `update drafts set scheduled_at = now() - interval '1 second' where league_id = $1`,
+        [leagueId],
+      );
+      await clock.tick();
+      const s = await state(leagueId);
+      expect(s.status).toBe('scheduled');
+      expect(
+        (await http.get(`/v1/leagues/${leagueId}/draft`).set(auth(0))).body
+          .scheduledAt,
+      ).toBeNull();
+      const events = await messages(leagueId);
+      expect(events.at(-1)).toMatchObject({
+        event: 'draft_start_failed',
+        payload: { code: 'NOT_ENOUGH_TEAMS' },
+      });
+      // Não fica tentando a cada volta.
+      expect(await clock.tick()).toBe(0);
+    });
+  });
+
+  describe('escolha', () => {
+    let leagueId: string;
+    let s: State;
+
+    beforeAll(async () => {
+      ({ leagueId } = await league(4));
+      await start(leagueId).expect(200);
+      s = await state(leagueId);
+    });
+
+    it('validações: vez, dono, jogador', async () => {
+      const owner = ownerOnClock(s);
+      const other = [0, 1, 2, 3].find((i) => i !== owner)!;
+      const playerId = await freePlayerFor(s);
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(other))
+        .send({ pickNo: 1, playerId })
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('NOT_YOUR_TURN'));
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(owner))
+        .send({ pickNo: 2, playerId })
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('NOT_ON_CLOCK'));
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(owner))
+        .send({ pickNo: 1, playerId: '7d1b8f3e-0000-4000-8000-000000000000' })
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('PLAYER_NOT_AVAILABLE'));
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(12))
+        .send({ pickNo: 1, playerId })
+        .expect(404);
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(owner))
+        .send({ pickNo: 1, playerId: 'nao-e-uuid' })
+        .expect(400);
+    });
+
+    it('escolhe, passa a vez e o reenvio devolve a mesma escolha', async () => {
+      const owner = ownerOnClock(s);
+      const playerId = await freePlayerFor(s);
+      const first = await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(owner))
+        .send({ pickNo: 1, playerId })
+        .expect(201);
+      expect(first.body).toMatchObject({ pickNo: 1, playerId, madeBy: 'user' });
+      const again = await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(owner))
+        .send({ pickNo: 1, playerId })
+        .expect(201);
+      expect(again.body).toEqual(first.body);
+
+      s = await state(leagueId);
+      expect(s.currentPick).toMatchObject({ pickNo: 2 });
+      expect(s.currentPick!.teamId).toBe(s.order[1]!.teamId);
+
+      // Jogador já escolhido.
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(ownerOnClock(s)))
+        .send({ pickNo: 2, playerId })
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('PLAYER_TAKEN'));
+
+      const ev = await messages(leagueId);
+      expect(ev.at(-1)).toMatchObject({
+        event: 'pick_made',
+        payload: {
+          pick: { pickNo: 1, playerId, madeBy: 'user' },
+          currentPick: { pickNo: 2 },
+        },
+      });
+    });
+
+    it('prazo vencido além da tolerância: PICK_EXPIRED', async () => {
+      await expire(leagueId, 2);
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(ownerOnClock(s)))
+        .send({ pickNo: 2, playerId: await freePlayerFor(s) })
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('PICK_EXPIRED'));
+    });
+
+    it('dentro da tolerância de 1 s ainda vale, e o relógio não age', async () => {
+      await db.query(
+        `update drafts set pick_deadline = now() - interval '300 milliseconds' where league_id = $1`,
+        [leagueId],
+      );
+      expect(await clock.tick()).toBe(0);
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(ownerOnClock(s)))
+        .send({ pickNo: 2, playerId: await freePlayerFor(s) })
+        .expect(201);
+      s = await state(leagueId);
+      expect(s.currentPick!.pickNo).toBe(3);
+    });
+
+    it('elenco que não fecha formação: FORMATION_IMPOSSIBLE', async () => {
+      // Dá ao time da vez 17 jogadores sem goleiro direto no banco,
+      // simulando as escolhas anteriores: a 18ª tem de ser goleiro.
+      const { leagueId: lid } = await league(4);
+      await start(lid).expect(200);
+      let st = await state(lid);
+      const team = st.currentPick!.teamId;
+      const { rows: draft } = await db.query(
+        'select id from drafts where league_id = $1',
+        [lid],
+      );
+      const { rows: given } = await db.query<{ id: string }>(
+        `(select id from players where season_id = $1 and position = 'ZAG' order by id limit 5)
+         union all (select id from players where season_id = $1 and position = 'LAT' order by id limit 2)
+         union all (select id from players where season_id = $1 and position = 'MEI' order by id limit 5)
+         union all (select id from players where season_id = $1 and position = 'ATA' order by id limit 5)`,
+        [fx.seasonId],
+      );
+      for (const [i, p] of given.entries()) {
+        await db.query(
+          `insert into draft_picks (draft_id, league_id, pick_no, round, team_id, player_id, made_by)
+           values ($1, $2, $3, 1, $4, $5, 'user')`,
+          [draft[0].id, lid, 1000 + i, team, p.id],
+        );
+      }
+      const { rows: ata } = await db.query<{ id: string }>(
+        `select id from players where season_id = $1 and position = 'ATA' order by id offset 5 limit 1`,
+        [fx.seasonId],
+      );
+      st = await state(lid);
+      await http
+        .post(`/v1/leagues/${lid}/draft/picks`)
+        .set(auth(ownerOnClock(st)))
+        .send({ pickNo: 1, playerId: ata[0]!.id })
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('FORMATION_IMPOSSIBLE'));
+      // A escolha automática respeita a mesma regra: pega um goleiro.
+      await expire(lid);
+      await clock.tick();
+      const { rows } = await db.query(
+        `select p.position from draft_picks dp join players p on p.id = dp.player_id
+          where dp.league_id = $1 and dp.pick_no = 1`,
+        [lid],
+      );
+      expect(rows[0].position).toBe('GOL');
+    });
+  });
+
+  describe('concorrência', () => {
+    it('vários pedidos para a mesma vez: só um grava', async () => {
+      const { leagueId } = await league(4);
+      await start(leagueId).expect(200);
+      const s = await state(leagueId);
+      const owner = ownerOnClock(s);
+      const players: string[] = [];
+      for (let i = 0; i < 8; i++) players.push(await freePlayerFor(s, i));
+      const results = await Promise.all(
+        players.map((playerId) =>
+          http
+            .post(`/v1/leagues/${leagueId}/draft/picks`)
+            .set(auth(owner))
+            .send({ pickNo: 1, playerId }),
+        ),
+      );
+      const ok = results.filter((r) => r.status === 201);
+      expect(ok).toHaveLength(1);
+      for (const r of results.filter((x) => x.status !== 201)) {
+        expect(r.status).toBe(409);
+        expect(r.body.code).toBe('NOT_ON_CLOCK');
+      }
+      const { rows } = await db.query(
+        'select count(*)::int n from draft_picks where league_id = $1',
+        [leagueId],
+      );
+      expect(rows[0].n).toBe(1);
+      expect((await state(leagueId)).currentPick!.pickNo).toBe(2);
+    });
+
+    it('escolha no último segundo contra a automática: uma só vence', async () => {
+      for (let round = 0; round < 6; round++) {
+        const { leagueId } = await league(4);
+        await start(leagueId).expect(200);
+        const s = await state(leagueId);
+        // Vencido bem na fronteira da tolerância: os dois lados disputam.
+        await db.query(
+          `update drafts set pick_deadline = now() - interval '1001 milliseconds' where league_id = $1`,
+          [leagueId],
+        );
+        const playerId = await freePlayerFor(s);
+        const [userRes] = await Promise.all([
+          http
+            .post(`/v1/leagues/${leagueId}/draft/picks`)
+            .set(auth(ownerOnClock(s)))
+            .send({ pickNo: 1, playerId }),
+          clock.tick(),
+        ]);
+        const { rows } = await db.query(
+          `select pick_no, made_by from draft_picks where league_id = $1 order by pick_no`,
+          [leagueId],
+        );
+        expect(rows).toHaveLength(1);
+        expect(rows[0].pick_no).toBe(1);
+        if (rows[0].made_by === 'user') expect(userRes.status).toBe(201);
+        else {
+          expect(userRes.status).toBe(409);
+          expect(['PICK_EXPIRED', 'NOT_ON_CLOCK']).toContain(userRes.body.code);
+        }
+        expect((await state(leagueId)).currentPick!.pickNo).toBe(2);
+      }
+    });
+
+    it('duas instâncias do relógio: cada vez vencida é escolhida uma vez', async () => {
+      const second = await bootApp(0);
+      try {
+        const leagues = [];
+        for (let i = 0; i < 3; i++) {
+          const { leagueId } = await league(4);
+          await start(leagueId).expect(200);
+          await expire(leagueId);
+          leagues.push(leagueId);
+        }
+        const [a, b] = await Promise.all([clock.tick(), second.clock.tick()]);
+        expect(a + b).toBe(3);
+        for (const leagueId of leagues) {
+          const { rows } = await db.query(
+            'select pick_no, made_by from draft_picks where league_id = $1',
+            [leagueId],
+          );
+          expect(rows).toEqual([{ pick_no: 1, made_by: 'auto' }]);
+        }
+      } finally {
+        await second.app.close();
+      }
+    });
+  });
+
+  describe('escolha automática e modo automático', () => {
+    it('usa a fila do dono e tira o jogador da fila de todos', async () => {
+      const { leagueId, teamIds } = await league(4);
+      const { rows: top } = await db.query<{ id: string }>(
+        `select id from players where season_id = $1 order by prev_season_points desc limit 3`,
+        [fx.seasonId],
+      );
+      // Toda liga quer o mesmo jogador (o 3º melhor) em 1º na fila.
+      for (const [i, teamId] of teamIds.entries()) {
+        await http
+          .put(`/v1/teams/${teamId}/draft-queue`)
+          .set(auth(i))
+          .send({ playerIds: [top[2]!.id, top[1]!.id] })
+          .expect(200)
+          .expect((r) => expect(r.body.items).toHaveLength(2));
+      }
+      // Fila de outro time: 403.
+      await http
+        .get(`/v1/teams/${teamIds[1]}/draft-queue`)
+        .set(auth(0))
+        .expect(403);
+      await start(leagueId).expect(200);
+      await expire(leagueId);
+      await clock.tick();
+      let s = await state(leagueId);
+      expect(s.picks[0]).toMatchObject({
+        playerId: top[2]!.id,
+        madeBy: 'auto',
+      });
+      const second = s.order[1]!.teamId;
+      const q = await http
+        .get(`/v1/teams/${second}/draft-queue`)
+        .set(auth(users.findIndex((u) => u.id === s.order[1]!.ownerId)))
+        .expect(200);
+      expect(q.body.items.map((i: { playerId: string }) => i.playerId)).toEqual(
+        [top[1]!.id],
+      );
+      // Sem fila: o melhor da temporada anterior que ainda está livre.
+      await db.query('delete from draft_queue where league_id = $1', [
+        leagueId,
+      ]);
+      await expire(leagueId);
+      await clock.tick();
+      s = await state(leagueId);
+      expect(s.picks[1]!.playerId).toBe(top[0]!.id);
+    });
+
+    it('2 automáticas seguidas ligam o modo automático; escolher desliga', async () => {
+      const { leagueId } = await league(4);
+      await start(leagueId).expect(200);
+      let s = await state(leagueId);
+      const team = s.order[0]!.teamId;
+      const owner = users.findIndex((u) => u.id === s.order[0]!.ownerId);
+      // 1ª rodada inteira por tempo esgotado (4 escolhas), depois as duas
+      // da virada (5 e 6 são do slot 4), e o slot 1 volta na 8.
+      for (let i = 0; i < 7; i++) {
+        await expire(leagueId);
+        await clock.tick();
+      }
+      s = await state(leagueId);
+      expect(s.currentPick!.pickNo).toBe(8);
+      expect(s.order.find((o) => o.teamId === team)).toMatchObject({
+        autoDraft: false,
+      });
+      await expire(leagueId);
+      await clock.tick();
+      s = await state(leagueId);
+      expect(s.order.find((o) => o.teamId === team)!.autoDraft).toBe(true);
+      const ev = await messages(leagueId);
+      expect(ev.some((e) => e.event === 'auto_draft_changed')).toBe(true);
+      // Volta do dono: desliga e escolhe na própria vez (9, volta da snake).
+      await http
+        .patch(`/v1/teams/${team}/auto-draft`)
+        .set(auth(owner))
+        .send({ enabled: false })
+        .expect(200, { teamId: team, autoDraft: false });
+      s = await state(leagueId);
+      expect(s.currentPick!.teamId).toBe(team);
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(owner))
+        .send({ pickNo: 9, playerId: await freePlayerFor(s) })
+        .expect(201);
+    });
+
+    it('ligar o modo automático na própria vez escolhe em ~1 s', async () => {
+      const { leagueId } = await league(4, { pickSeconds: 60 });
+      await start(leagueId).expect(200);
+      const s = await state(leagueId);
+      await http
+        .patch(`/v1/teams/${s.currentPick!.teamId}/auto-draft`)
+        .set(auth(ownerOnClock(s)))
+        .send({ enabled: true })
+        .expect(200);
+      const after = await state(leagueId);
+      const left =
+        new Date(after.currentPick!.deadline!).getTime() -
+        new Date(after.serverNow).getTime();
+      expect(left).toBeLessThanOrEqual(0);
+      await new Promise((r) => setTimeout(r, 1_100));
+      await clock.tick();
+      expect((await state(leagueId)).picks[0]!.madeBy).toBe('auto');
+    });
+  });
+
+  describe('pausa, retomada e reinício', () => {
+    it('pausa guarda o tempo; retomada devolve (mínimo 5 s)', async () => {
+      const { leagueId } = await league(4, { pickSeconds: 30 });
+      await start(leagueId).expect(200);
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/pause`)
+        .set(auth(1))
+        .expect(403);
+      const paused = (
+        await http
+          .post(`/v1/leagues/${leagueId}/draft/pause`)
+          .set(auth(0))
+          .expect(200)
+      ).body as State;
+      expect(paused.status).toBe('paused');
+      expect(paused.pausedRemainingMs).toBeGreaterThan(25_000);
+      expect(paused.currentPick!.deadline).toBeNull();
+      // Pausado, o relógio não escolhe e o usuário também não.
+      expect(await clock.tick()).toBe(0);
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(ownerOnClock(paused)))
+        .send({ pickNo: 1, playerId: await freePlayerFor(paused) })
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('DRAFT_NOT_LIVE'));
+
+      await db.query(
+        'update drafts set paused_remaining_ms = 1000 where league_id = $1',
+        [leagueId],
+      );
+      const resumed = (
+        await http
+          .post(`/v1/leagues/${leagueId}/draft/resume`)
+          .set(auth(0))
+          .expect(200)
+      ).body as State;
+      const left =
+        new Date(resumed.currentPick!.deadline!).getTime() -
+        new Date(resumed.serverNow).getTime();
+      expect(left).toBeGreaterThan(4_000);
+      expect(left).toBeLessThanOrEqual(5_000);
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/resume`)
+        .set(auth(0))
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('DRAFT_NOT_PAUSED'));
+      expect((await messages(leagueId)).map((m) => m.event)).toEqual([
+        'draft_started',
+        'draft_paused',
+        'draft_resumed',
+      ]);
+    });
+
+    it('o relógio retoma depois de reiniciar o processo', async () => {
+      const { leagueId } = await league(4);
+      await start(leagueId).expect(200);
+      // O processo "cai": a instância é fechada com a vez em aberto, e o
+      // prazo vence enquanto ninguém está rodando.
+      await expire(leagueId);
+      // Sobe uma instância nova com o relógio ligado (100 ms) e só espera.
+      const fresh = await bootApp(100);
+      try {
+        let picks = 0;
+        for (let i = 0; i < 50 && picks === 0; i++) {
+          await new Promise((r) => setTimeout(r, 100));
+          const { rows } = await db.query(
+            'select count(*)::int n from draft_picks where league_id = $1',
+            [leagueId],
+          );
+          picks = rows[0].n;
+        }
+        expect(picks).toBe(1);
+        const s = await state(leagueId);
+        // A vez seguinte ganha o tempo inteiro, não herda o atraso.
+        const left =
+          new Date(s.currentPick!.deadline!).getTime() -
+          new Date(s.serverNow).getTime();
+        expect(left).toBeGreaterThan(25_000);
+      } finally {
+        await fresh.app.close();
+      }
+    });
+  });
+
+  describe('draft completo', () => {
+    async function checkFinished(leagueId: string, teams: number) {
+      const s = await state(leagueId);
+      expect(s.status).toBe('done');
+      expect(s.currentPick).toBeNull();
+      expect(s.picks).toHaveLength(teams * 18);
+      expect(new Set(s.picks.map((p) => p.playerId)).size).toBe(teams * 18);
+      // Ordem snake respeitada em todas as escolhas.
+      for (const p of s.picks) {
+        expect(p.teamId).toBe(
+          s.order[slotForPick(p.pickNo, teams) - 1]!.teamId,
+        );
+      }
+
+      const { rows: league } = await db.query(
+        'select status from leagues where id = $1',
+        [leagueId],
+      );
+      expect(league[0].status).toBe('regular');
+      const { rows: slots } = await db.query<{
+        team_id: string;
+        n: number;
+        min: number;
+        max: number;
+      }>(
+        `select team_id, count(*)::int n, min(slot_no)::int min, max(slot_no)::int max
+           from roster_slots where league_id = $1 group by team_id`,
+        [leagueId],
+      );
+      expect(slots).toHaveLength(teams);
+      for (const r of slots)
+        expect(r).toMatchObject({ n: 18, min: 1, max: 18 });
+      const { rows: tx } = await db.query(
+        `select count(*)::int n from roster_transactions where league_id = $1 and type = 'draft'`,
+        [leagueId],
+      );
+      expect(tx[0].n).toBe(teams * 18);
+
+      // Cada time sai escalado: 11 titulares na formação gravada.
+      const { rows: lineups } = await db.query<{
+        formation: string;
+        position: Position;
+        role: string;
+        team_id: string;
+      }>(
+        `select t.formation::text, p.position, ls.role::text, ls.team_id
+           from lineup_slots ls
+           join teams t on t.id = ls.team_id
+           join players p on p.id = ls.player_id
+          where ls.league_id = $1`,
+        [leagueId],
+      );
+      expect(lineups).toHaveLength(teams * 18);
+      const byTeam = new Map<string, typeof lineups>();
+      for (const l of lineups) {
+        byTeam.set(l.team_id, [...(byTeam.get(l.team_id) ?? []), l]);
+      }
+      for (const rows of byTeam.values()) {
+        const starters = rows.filter((r) => r.role === 'starter');
+        expect(starters).toHaveLength(11);
+        const need = FORMATIONS[rows[0]!.formation as FormationCode];
+        expect(countPositions(starters.map((r) => r.position))).toEqual(need);
+      }
+
+      // Eventos: versão sem buraco, uma escolha por pick_made e o fim.
+      const ev = await messages(leagueId);
+      expect(ev.map((e) => e.payload.version)).toEqual(ev.map((_, i) => i + 1));
+      expect(ev.filter((e) => e.event === 'pick_made')).toHaveLength(
+        teams * 18,
+      );
+      expect(ev.at(-1)!.event).toBe('draft_finished');
+      expect(ev.at(-1)!.payload.status).toBe('done');
+      return s;
+    }
+
+    it('10 times, escolhas do usuário misturadas com tempo esgotado', async () => {
+      const { leagueId } = await league(10, { pickSeconds: 15 });
+      await start(leagueId).expect(200);
+      let s = await state(leagueId);
+      let userPicks = 0;
+      while (s.status === 'live') {
+        const pickNo = s.currentPick!.pickNo;
+        // 1 em cada 4 escolhas estoura o tempo (e alguns times viram
+        // automáticos); o resto escolhe pela API.
+        if (pickNo % 4 === 0) {
+          await expire(leagueId);
+          await clock.tick();
+        } else {
+          const team = s.order.find((o) => o.teamId === s.currentPick!.teamId)!;
+          if (team.autoDraft) {
+            await expire(leagueId);
+            await clock.tick();
+          } else {
+            await http
+              .post(`/v1/leagues/${leagueId}/draft/picks`)
+              .set(auth(ownerOnClock(s)))
+              .send({ pickNo, playerId: await freePlayerFor(s) })
+              .expect(201);
+            userPicks++;
+          }
+        }
+        s = await state(leagueId);
+      }
+      expect(userPicks).toBeGreaterThan(90);
+      const done = await checkFinished(leagueId, 10);
+      expect(done.picks.some((p) => p.madeBy === 'auto')).toBe(true);
+
+      // Depois do fim, escolher ou mexer na fila dá DRAFT_FINISHED.
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(0))
+        .send({ pickNo: 181, playerId: fx.playerIds[0] })
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('DRAFT_FINISHED'));
+    });
+
+    it('12 times todos automáticos: o relógio termina sozinho', async () => {
+      const { leagueId, teamIds } = await league(12);
+      for (const [i, teamId] of teamIds.entries()) {
+        await http
+          .patch(`/v1/teams/${teamId}/auto-draft`)
+          .set(auth(i))
+          .send({ enabled: true })
+          .expect(200);
+      }
+      await start(leagueId).expect(200);
+      for (let i = 0; i < 12 * 18; i++) {
+        await expire(leagueId);
+        expect(await clock.tick()).toBeGreaterThan(0);
+        if ((await state(leagueId)).status === 'done') break;
+      }
+      await checkFinished(leagueId, 12);
+    });
+  });
+
+  describe('Realtime', () => {
+    it('membro escuta draft:{liga}; quem é de fora não', async () => {
+      const { leagueId } = await league(4);
+      await start(leagueId).expect(200);
+      const topic = `draft:${leagueId}`;
+      const read = (userId: string) =>
+        asUser(
+          db,
+          userId,
+          async () =>
+            (
+              await db.query(
+                'select count(*)::int n from realtime.messages where topic = $1',
+                [topic],
+              )
+            ).rows[0].n as number,
+          topic,
+        );
+      expect(await read(users[1]!.id)).toBeGreaterThan(0);
+      expect(await read(users[12]!.id)).toBe(0);
+    });
+
+    it('evento só sai se a transação confirmar', async () => {
+      const { leagueId } = await league(4);
+      await start(leagueId).expect(200);
+      const before = (await messages(leagueId)).length;
+      const s = await state(leagueId);
+      // Escolha recusada (jogador inexistente) não publica nada.
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(ownerOnClock(s)))
+        .send({ pickNo: 1, playerId: '7d1b8f3e-0000-4000-8000-000000000000' })
+        .expect(409);
+      expect(await messages(leagueId)).toHaveLength(before);
+    });
+  });
+});

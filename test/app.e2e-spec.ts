@@ -75,6 +75,13 @@ describe('API (e2e, Cartola simulado)', () => {
             '/v1/leagues/{id}/scoring',
             '/v1/internal/sync/catalog',
             '/v1/internal/ingest/rounds/{number}',
+            '/v1/leagues/{id}/draft',
+            '/v1/leagues/{id}/draft/start',
+            '/v1/leagues/{id}/draft/picks',
+            '/v1/leagues/{id}/draft/pause',
+            '/v1/leagues/{id}/draft/resume',
+            '/v1/teams/{id}/draft-queue',
+            '/v1/teams/{id}/auto-draft',
           ]),
         );
       }));

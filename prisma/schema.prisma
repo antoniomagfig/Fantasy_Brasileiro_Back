@@ -545,6 +545,9 @@ model Draft {
   /// Hora do servidor em que a escolha atual expira.
   pickDeadline      DateTime?   @map("pick_deadline") @db.Timestamptz(6)
   pausedRemainingMs Int?        @map("paused_remaining_ms")
+  /// Sobe a cada mudança do draft; vai em todo evento do Realtime para o app
+  /// descartar evento velho e perceber buraco.
+  version           Int         @default(0)
   /// times × 18
   totalPicks        Int         @map("total_picks")
   createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -575,6 +578,8 @@ model DraftPick {
   @@unique([draftId, pickNo])
   @@unique([draftId, playerId])
   @@index([leagueId])
+  /// Escolhas de um time (contagem por posição e automáticas seguidas).
+  @@index([teamId, pickNo])
   @@map("draft_picks")
 }
 
@@ -591,6 +596,8 @@ model DraftQueueItem {
 
   @@unique([teamId, playerId])
   @@unique([teamId, rank])
+  /// Tira o jogador escolhido das filas de todos os times da liga.
+  @@index([leagueId, playerId])
   @@map("draft_queue")
 }
 
