@@ -1,0 +1,8 @@
+{"atletas":{
+"39656":{"scout":{"CA":1,"DS":1,"FC":3,"FD":1},"apelido":"Alan Franco","foto":"https://s3.glbimg.com/foto_FORMATO.png","pontuacao":0.8,"posicao_id":4,"clube_id":282,"entrou_em_campo":true},
+"90001":{"scout":{"DE":2,"FS":1,"GS":2},"apelido":"Goleiro Um","foto":null,"pontuacao":0.6,"posicao_id":1,"clube_id":262,"entrou_em_campo":true},
+"90003":{"scout":{"G":2,"A":1,"SG":1,"PS":1,"PP":1,"PI":4},"apelido":"Atacante Três","foto":null,"pontuacao":17.2,"posicao_id":5,"clube_id":315,"entrou_em_campo":true},
+"90005":{"scout":{"V":1},"apelido":"Técnico Cinco","foto":null,"pontuacao":3.1,"posicao_id":6,"clube_id":262,"entrou_em_campo":true},
+"90007":{"scout":null,"apelido":"Banco Sete","foto":null,"pontuacao":0,"posicao_id":3,"clube_id":282,"entrou_em_campo":false}
+},
+"clubes":{},"posicoes":{},"rodada":38,"total_atletas":5}
