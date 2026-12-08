@@ -118,7 +118,7 @@ Todas as rotas `/v1` pedem `Authorization: Bearer <access token do Supabase>`. O
 - **Perfil**: `GET/PATCH /v1/me`, `POST /v1/me/push-tokens`, `DELETE /v1/me/push-tokens/:token`.
 - **Ligas**: `POST /v1/leagues`, `GET/PATCH /v1/leagues/:id`, `GET/PUT /v1/leagues/:id/scoring`, `POST /v1/leagues/join`, `POST /v1/leagues/:id/invite-code`, `DELETE /v1/leagues/:id/teams/:teamId`, `POST /v1/leagues/:id/teams/:teamId/handover`, `PATCH /v1/teams/:id`.
 - **Dados esportivos**: `GET /v1/seasons/current`, `/v1/clubs`, `/v1/players`, `/v1/scoring/defaults`, `/v1/formations`.
-- **Interno** (Bearer = `SUPABASE_SERVICE_ROLE_KEY`): `POST /v1/internal/sync/catalog` (temporada, 38 rodadas, clubes, jogadores e calendário) e `POST /v1/internal/ingest/rounds/:number` (jogos e scouts da rodada). Com `SYNC_CRON`, os dois rodam sozinhos, com advisory lock para só uma instância trabalhar.
+- **Interno** (Bearer = `SUPABASE_SERVICE_ROLE_KEY`): `POST /v1/internal/sync/catalog` (temporada, 38 rodadas, clubes, jogadores e calendário) e `POST /v1/internal/ingest/rounds/:number` (jogos e scouts da rodada). Com `SYNC_CRON`, os dois rodam sozinhos, com advisory lock para só uma instância trabalhar. A gravação é em lote (`createMany` e `unnest`), em transações curtas com um número fixo de consultas por etapa (cerca de 20 para o catálogo inteiro), porque pelo pooler do Supabase cada consulta é uma ida e volta pela rede.
 
 Suposições (S) nas ligas: a rodada de início padrão é a primeira ainda aberta; o comissário não sai da própria liga; o repasse gera um código de uso único e quem entra com ele assume o time (o dono atual, se houver, perde o time); quem sai depois do draft deixa o time abandonado em modo automático.
 
