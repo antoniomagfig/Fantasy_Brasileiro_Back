@@ -69,7 +69,21 @@ describe('API (e2e, Cartola simulado)', () => {
             '/health',
             '/data/players',
             '/data/rounds/{round}/stats',
+            '/v1/me',
+            '/v1/leagues',
+            '/v1/leagues/join',
+            '/v1/leagues/{id}/scoring',
+            '/v1/internal/sync/catalog',
+            '/v1/internal/ingest/rounds/{number}',
           ]),
         );
+      }));
+
+  it('rotas /v1 exigem o JWT do Supabase', () =>
+    request(app.getHttpServer())
+      .get('/v1/me')
+      .expect(401)
+      .expect((res) => {
+        expect(res.body).toMatchObject({ code: 'UNAUTHORIZED' });
       }));
 });

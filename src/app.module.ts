@@ -1,10 +1,17 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
+import { AuthModule } from './auth/auth.module.js';
+import { PrismaErrorFilter } from './common/prisma-error.filter.js';
 import { validateEnv } from './config/env.js';
 import { DataModule } from './data/data.module.js';
 import { ProviderErrorFilter } from './data/provider-error.filter.js';
+import { DatabaseModule } from './database/database.module.js';
 import { HealthController } from './health/health.controller.js';
+import { LeaguesModule } from './leagues/leagues.module.js';
+import { SportsModule } from './sports/sports.module.js';
+import { UsersModule } from './users/users.module.js';
 
 @Module({
   imports: [
@@ -13,9 +20,18 @@ import { HealthController } from './health/health.controller.js';
       cache: true,
       validate: validateEnv,
     }),
+    ScheduleModule.forRoot(),
+    DatabaseModule,
+    AuthModule,
     DataModule,
+    UsersModule,
+    LeaguesModule,
+    SportsModule,
   ],
   controllers: [HealthController],
-  providers: [{ provide: APP_FILTER, useClass: ProviderErrorFilter }],
+  providers: [
+    { provide: APP_FILTER, useClass: ProviderErrorFilter },
+    { provide: APP_FILTER, useClass: PrismaErrorFilter },
+  ],
 })
 export class AppModule {}

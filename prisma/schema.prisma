@@ -1,0 +1,822 @@
+// Fantasy Brasileirão: modelo de dados.
+// Modelo aprovado: https://claude.ai/artifact/7s23HEZnURhnkYWuLx7UMZ
+//
+// O que o Prisma não expressa (checks, índices parciais, triggers, funções,
+// RLS, FK para auth.users) está em SQL dentro das próprias migrações.
+// Depois de mudar este arquivo: `npm run db:migrate:dev -- --name <nome>`
+// e confira o SQL gerado.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+  runtime             = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum LeagueStatus {
+  setup
+  drafting
+  regular
+  playoffs
+  finished
+
+  @@map("league_status")
+}
+
+enum PlayoffFormat {
+  semi
+  quarters
+
+  @@map("playoff_format")
+}
+
+enum RoundStatus {
+  scheduled
+  locked
+  live
+  closed
+  settled
+
+  @@map("round_status")
+}
+
+enum MatchStatus {
+  scheduled
+  live
+  finished
+  postponed
+
+  @@map("match_status")
+}
+
+enum PlayerPosition {
+  GOL
+  ZAG
+  LAT
+  MEI
+  ATA
+
+  @@map("player_position")
+}
+
+/// 'doubtful' não estava no modelo: o Cartola informa "dúvida" e o app mostra.
+enum PlayerStatus {
+  active
+  doubtful
+  injured
+  suspended
+  left
+
+  @@map("player_status")
+}
+
+enum Formation {
+  F343 @map("3-4-3")
+  F352 @map("3-5-2")
+  F433 @map("4-3-3")
+  F442 @map("4-4-2")
+  F451 @map("4-5-1")
+  F532 @map("5-3-2")
+  F541 @map("5-4-1")
+
+  @@map("formation")
+}
+
+enum DraftStatus {
+  scheduled
+  live
+  paused
+  done
+
+  @@map("draft_status")
+}
+
+enum PickSource {
+  user
+  auto
+
+  @@map("pick_source")
+}
+
+enum AcquisitionType {
+  draft
+  free_agency
+  trade
+
+  @@map("acquisition_type")
+}
+
+enum TransactionType {
+  draft
+  add
+  drop
+  trade_in
+  trade_out
+  commissioner
+
+  @@map("transaction_type")
+}
+
+enum LineupRole {
+  starter
+  bench
+
+  @@map("lineup_role")
+}
+
+enum ScoreStatus {
+  partial
+  final
+
+  @@map("score_status")
+}
+
+enum MatchupStage {
+  league
+  quarter
+  semi
+  final
+
+  @@map("matchup_stage")
+}
+
+enum MatchupStatus {
+  scheduled
+  live
+  final
+
+  @@map("matchup_status")
+}
+
+enum TradeStatus {
+  pending
+  accepted
+  rejected
+  cancelled
+  invalidated
+  expired
+
+  @@map("trade_status")
+}
+
+enum ProviderEntity {
+  season
+  round
+  club
+  player
+  match
+
+  @@map("provider_entity")
+}
+
+enum PushPlatform {
+  ios
+  android
+  web
+
+  @@map("push_platform")
+}
+
+// ---------------------------------------------------------------------------
+// Usuários e infraestrutura
+// ---------------------------------------------------------------------------
+
+/// id = auth.users.id (FK e trigger de cadastro em SQL, na migração).
+model Profile {
+  id          String   @id @db.Uuid
+  displayName String   @map("display_name")
+  avatarUrl   String?  @map("avatar_url")
+  timezone    String   @default("America/Sao_Paulo")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  pushTokens         PushToken[]
+  idempotencyKeys    IdempotencyKey[]
+  leaguesAsCommish   League[]
+  teams              Team[]
+  rosterTransactions RosterTransaction[]
+
+  @@map("profiles")
+}
+
+model PushToken {
+  id         String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String       @map("user_id") @db.Uuid
+  expoToken  String       @unique @map("expo_token")
+  platform   PushPlatform
+  lastSeenAt DateTime     @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_tokens")
+}
+
+/// Resposta guardada das rotas que mudam elenco ou draft (S). Expira em 24 h.
+model IdempotencyKey {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  key            String
+  endpoint       String
+  responseStatus Int      @map("response_status") @db.SmallInt
+  response       Json
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(6)
+
+  user Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key, endpoint])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+// ---------------------------------------------------------------------------
+// Dados esportivos (globais, gravados pela sincronização)
+// ---------------------------------------------------------------------------
+
+/// Só uma temporada com is_current (índice parcial em SQL).
+model Season {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  year      Int      @unique @db.SmallInt
+  provider  String
+  isCurrent Boolean  @default(false) @map("is_current")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  rounds  Round[]
+  clubs   Club[]
+  players Player[]
+  matches Match[]
+  leagues League[]
+
+  @@map("seasons")
+}
+
+model Round {
+  id        String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  seasonId  String      @map("season_id") @db.Uuid
+  number    Int         @db.SmallInt
+  status    RoundStatus @default(scheduled)
+  /// Início do primeiro jogo não adiado.
+  locksAt   DateTime?   @map("locks_at") @db.Timestamptz(6)
+  closedAt  DateTime?   @map("closed_at") @db.Timestamptz(6)
+  faOpensAt DateTime?   @map("fa_opens_at") @db.Timestamptz(6)
+  /// Fechamento + 48 h: fim das correções de scout.
+  settlesAt DateTime?   @map("settles_at") @db.Timestamptz(6)
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  season             Season              @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  matches            Match[]
+  rosterTransactions RosterTransaction[]
+  roundLineups       RoundLineup[]
+  playerRoundPoints  PlayerRoundPoints[]
+  teamRoundScores    TeamRoundScore[]
+  matchups           Matchup[]
+
+  @@unique([seasonId, number])
+  @@map("rounds")
+}
+
+model Club {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  seasonId  String   @map("season_id") @db.Uuid
+  name      String
+  shortName String   @map("short_name")
+  slug      String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  season      Season                  @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  players     Player[]
+  homeMatches Match[]                 @relation("HomeClub")
+  awayMatches Match[]                 @relation("AwayClub")
+  appearances PlayerMatchAppearance[]
+
+  @@index([seasonId])
+  @@map("clubs")
+}
+
+/// season_id não estava no modelo: com clubes por temporada, o jogador
+/// também é; club_id fica nulo quando ele sai da Série A.
+model Player {
+  id               String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  seasonId         String         @map("season_id") @db.Uuid
+  clubId           String?        @map("club_id") @db.Uuid
+  name             String
+  fullName         String?        @map("full_name")
+  position         PlayerPosition
+  status           PlayerStatus   @default(active)
+  gamesPlayed      Int            @default(0) @map("games_played") @db.SmallInt
+  /// Alimenta a escolha automática do draft.
+  prevSeasonPoints Decimal        @default(0) @map("prev_season_points") @db.Decimal(7, 2)
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  season             Season                  @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  club               Club?                   @relation(fields: [clubId], references: [id], onDelete: SetNull)
+  appearances        PlayerMatchAppearance[]
+  scouts             PlayerMatchScout[]
+  draftPicks         DraftPick[]
+  draftQueue         DraftQueueItem[]
+  rosterSlots        RosterSlot[]
+  blocks             PlayerBlock[]
+  tradeItems         TradeItem[]
+  rosterTransactions RosterTransaction[]
+  roundLineups       RoundLineup[]           @relation("LineupPlayer")
+  roundLineupsSubIn  RoundLineup[]           @relation("LineupSubbedFor")
+  roundPoints        PlayerRoundPoints[]
+
+  @@index([seasonId, position])
+  @@index([clubId])
+  @@index([seasonId, prevSeasonPoints(sort: Desc)])
+  @@map("players")
+}
+
+/// Jogo remarcado continua com a rodada original e não pontua.
+model Match {
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  seasonId   String      @map("season_id") @db.Uuid
+  roundId    String      @map("round_id") @db.Uuid
+  homeClubId String      @map("home_club_id") @db.Uuid
+  awayClubId String      @map("away_club_id") @db.Uuid
+  kickoffAt  DateTime?   @map("kickoff_at") @db.Timestamptz(6)
+  status     MatchStatus @default(scheduled)
+  homeScore  Int?        @map("home_score") @db.SmallInt
+  awayScore  Int?        @map("away_score") @db.SmallInt
+  venue      String?
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  season      Season                  @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  round       Round                   @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  homeClub    Club                    @relation("HomeClub", fields: [homeClubId], references: [id])
+  awayClub    Club                    @relation("AwayClub", fields: [awayClubId], references: [id])
+  appearances PlayerMatchAppearance[]
+  scouts      PlayerMatchScout[]
+
+  @@index([roundId])
+  @@index([homeClubId])
+  @@index([awayClubId])
+  @@map("matches")
+}
+
+/// Códigos próprios de scout, iguais ao enum Scout do código.
+/// short_code é a sigla mostrada no app; positions limita quem pontua.
+model ScoutType {
+  code          String           @id
+  shortCode     String           @unique @map("short_code")
+  name          String
+  defaultPoints Decimal          @map("default_points") @db.Decimal(5, 2)
+  positions     PlayerPosition[]
+  sortOrder     Int              @default(0) @map("sort_order") @db.SmallInt
+
+  playerScouts  PlayerMatchScout[]
+  leagueScoring LeagueScoring[]
+
+  @@map("scout_types")
+}
+
+/// Participação na partida (não estava no modelo). O Cartola não dá
+/// minutos, só "entrou em campo", e quem entrou sem scout não teria linha
+/// em player_match_scouts.
+model PlayerMatchAppearance {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  matchId         String   @map("match_id") @db.Uuid
+  playerId        String   @map("player_id") @db.Uuid
+  clubId          String?  @map("club_id") @db.Uuid
+  played          Boolean
+  minutes         Int?     @db.SmallInt
+  /// Códigos do provedor sem equivalente interno, para auditoria.
+  unmappedScouts  Json     @default("{}") @map("unmapped_scouts")
+  sourceUpdatedAt DateTime @default(now()) @map("source_updated_at") @db.Timestamptz(6)
+
+  match  Match  @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  player Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  club   Club?  @relation(fields: [clubId], references: [id], onDelete: SetNull)
+
+  @@unique([matchId, playerId])
+  @@index([playerId])
+  @@map("player_match_appearances")
+}
+
+model PlayerMatchScout {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  matchId         String   @map("match_id") @db.Uuid
+  playerId        String   @map("player_id") @db.Uuid
+  scoutCode       String   @map("scout_code")
+  qty             Int      @db.SmallInt
+  sourceUpdatedAt DateTime @default(now()) @map("source_updated_at") @db.Timestamptz(6)
+
+  match     Match     @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  player    Player    @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  scoutType ScoutType @relation(fields: [scoutCode], references: [code])
+
+  @@unique([matchId, playerId, scoutCode])
+  @@index([playerId])
+  @@map("player_match_scouts")
+}
+
+/// Liga o id interno ao do provedor: trocar Cartola por API-Football não
+/// mexe nas outras tabelas.
+model ProviderRef {
+  id         String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  entity     ProviderEntity
+  internalId String         @map("internal_id") @db.Uuid
+  provider   String
+  externalId String         @map("external_id")
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([provider, entity, externalId])
+  @@unique([provider, entity, internalId])
+  @@map("provider_refs")
+}
+
+// ---------------------------------------------------------------------------
+// Liga e configuração do comissário
+// ---------------------------------------------------------------------------
+
+model League {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name           String
+  seasonId       String        @map("season_id") @db.Uuid
+  commissionerId String        @map("commissioner_id") @db.Uuid
+  status         LeagueStatus  @default(setup)
+  size           Int           @default(10) @db.SmallInt
+  startRound     Int           @map("start_round") @db.SmallInt
+  playoffFormat  PlayoffFormat @default(semi) @map("playoff_format")
+  pickSeconds    Int           @default(30) @map("pick_seconds") @db.SmallInt
+  faAddsPerRound Int           @default(3) @map("fa_adds_per_round") @db.SmallInt
+  inviteCode     String        @unique @map("invite_code")
+  /// Semente do sorteio, 4º critério de desempate (S). Gerada pela API.
+  tiebreakSeed   Int           @map("tiebreak_seed")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  season            Season              @relation(fields: [seasonId], references: [id])
+  commissioner      Profile             @relation(fields: [commissionerId], references: [id])
+  scoring           LeagueScoring[]
+  teams             Team[]
+  draft             Draft?
+  playerBlocks      PlayerBlock[]
+  trades            Trade[]
+  playerRoundPoints PlayerRoundPoints[]
+
+  @@index([commissionerId])
+  @@index([seasonId])
+  @@map("leagues")
+}
+
+model LeagueScoring {
+  id        String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId  String  @map("league_id") @db.Uuid
+  scoutCode String  @map("scout_code")
+  points    Decimal @db.Decimal(5, 2)
+
+  league    League    @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  scoutType ScoutType @relation(fields: [scoutCode], references: [code])
+
+  @@unique([leagueId, scoutCode])
+  @@map("league_scoring")
+}
+
+/// owner_id nulo = time abandonado depois do draft.
+model Team {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId      String    @map("league_id") @db.Uuid
+  ownerId       String?   @map("owner_id") @db.Uuid
+  name          String
+  draftSlot     Int?      @map("draft_slot") @db.SmallInt
+  autoDraft     Boolean   @default(false) @map("auto_draft")
+  formation     Formation @default(F433)
+  eliminatedAt  DateTime? @map("eliminated_at") @db.Timestamptz(6)
+  lineupVersion Int       @default(0) @map("lineup_version")
+  /// Convite de uso único para repassar este time (S).
+  handoverCode  String?   @unique @map("handover_code")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  league             League              @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  owner              Profile?            @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  draftPicks         DraftPick[]
+  draftQueue         DraftQueueItem[]
+  rosterSlots        RosterSlot[]
+  tradesProposed     Trade[]             @relation("TradeProposer")
+  tradesReceived     Trade[]             @relation("TradeReceiver")
+  tradeItems         TradeItem[]
+  rosterTransactions RosterTransaction[]
+  lineupSlots        LineupSlot[]
+  roundLineups       RoundLineup[]
+  roundScores        TeamRoundScore[]
+  homeMatchups       Matchup[]           @relation("MatchupHome")
+  awayMatchups       Matchup[]           @relation("MatchupAway")
+  standings          Standing[]
+
+  @@unique([id, leagueId])
+  @@unique([leagueId, ownerId])
+  @@unique([leagueId, draftSlot])
+  /// Usado por is_league_member().
+  @@index([ownerId, leagueId])
+  @@map("teams")
+}
+
+// ---------------------------------------------------------------------------
+// Draft
+// ---------------------------------------------------------------------------
+
+model Draft {
+  id                String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId          String      @unique @map("league_id") @db.Uuid
+  status            DraftStatus @default(scheduled)
+  scheduledAt       DateTime?   @map("scheduled_at") @db.Timestamptz(6)
+  startedAt         DateTime?   @map("started_at") @db.Timestamptz(6)
+  finishedAt        DateTime?   @map("finished_at") @db.Timestamptz(6)
+  currentPickNo     Int         @default(1) @map("current_pick_no")
+  /// Hora do servidor em que a escolha atual expira.
+  pickDeadline      DateTime?   @map("pick_deadline") @db.Timestamptz(6)
+  pausedRemainingMs Int?        @map("paused_remaining_ms")
+  /// times × 18
+  totalPicks        Int         @map("total_picks")
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  league League      @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  picks  DraftPick[]
+
+  @@map("drafts")
+}
+
+/// Snake: a ordem sai de draft_slot e pick_no.
+model DraftPick {
+  id       String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  draftId  String     @map("draft_id") @db.Uuid
+  leagueId String     @map("league_id") @db.Uuid
+  pickNo   Int        @map("pick_no")
+  round    Int        @db.SmallInt
+  teamId   String     @map("team_id") @db.Uuid
+  playerId String     @map("player_id") @db.Uuid
+  madeBy   PickSource @map("made_by")
+  pickedAt DateTime   @default(now()) @map("picked_at") @db.Timestamptz(6)
+
+  draft  Draft  @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  team   Team   @relation(fields: [teamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+  player Player @relation(fields: [playerId], references: [id])
+
+  @@unique([draftId, pickNo])
+  @@unique([draftId, playerId])
+  @@index([leagueId])
+  @@map("draft_picks")
+}
+
+/// Fila de preferência para a escolha automática; só o dono vê.
+model DraftQueueItem {
+  id       String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId String @map("league_id") @db.Uuid
+  teamId   String @map("team_id") @db.Uuid
+  playerId String @map("player_id") @db.Uuid
+  rank     Int    @db.SmallInt
+
+  team   Team   @relation(fields: [teamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+  player Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, playerId])
+  @@unique([teamId, rank])
+  @@map("draft_queue")
+}
+
+// ---------------------------------------------------------------------------
+// Elenco
+// ---------------------------------------------------------------------------
+
+/// Elenco atual. (league_id, player_id) único = jogador exclusivo na liga;
+/// (team_id, slot_no) único com slot_no de 1 a 18 = no máximo 18.
+model RosterSlot {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId    String          @map("league_id") @db.Uuid
+  teamId      String          @map("team_id") @db.Uuid
+  playerId    String          @map("player_id") @db.Uuid
+  slotNo      Int             @map("slot_no") @db.SmallInt
+  acquiredVia AcquisitionType @map("acquired_via")
+  acquiredAt  DateTime        @default(now()) @map("acquired_at") @db.Timestamptz(6)
+
+  team        Team         @relation(fields: [teamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+  player      Player       @relation(fields: [playerId], references: [id])
+  lineupSlots LineupSlot[]
+
+  @@unique([leagueId, playerId])
+  @@unique([teamId, slotNo])
+  @@unique([teamId, playerId])
+  @@map("roster_slots")
+}
+
+model PlayerBlock {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId     String   @map("league_id") @db.Uuid
+  playerId     String   @map("player_id") @db.Uuid
+  blockedUntil DateTime @map("blocked_until") @db.Timestamptz(6)
+
+  league League @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  player Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@unique([leagueId, playerId])
+  @@map("player_blocks")
+}
+
+/// Histórico imutável (trigger bloqueia update). round_id é a rodada da
+/// janela e conta as contratações para o limite por rodada.
+model RosterTransaction {
+  id        String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId  String          @map("league_id") @db.Uuid
+  teamId    String          @map("team_id") @db.Uuid
+  playerId  String          @map("player_id") @db.Uuid
+  type      TransactionType
+  roundId   String?         @map("round_id") @db.Uuid
+  tradeId   String?         @map("trade_id") @db.Uuid
+  createdBy String?         @map("created_by") @db.Uuid
+  createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  team             Team     @relation(fields: [teamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+  player           Player   @relation(fields: [playerId], references: [id])
+  round            Round?   @relation(fields: [roundId], references: [id])
+  trade            Trade?   @relation(fields: [tradeId], references: [id])
+  createdByProfile Profile? @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([leagueId, createdAt(sort: Desc)])
+  @@map("roster_transactions")
+}
+
+// ---------------------------------------------------------------------------
+// Escalação e pontuação
+// ---------------------------------------------------------------------------
+
+/// Escalação editável e persistente; a formação fica em teams.formation.
+/// Jogador dispensado sai da escalação (FK para roster_slots em cascata).
+model LineupSlot {
+  id       String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId String     @map("league_id") @db.Uuid
+  teamId   String     @map("team_id") @db.Uuid
+  playerId String     @map("player_id") @db.Uuid
+  role     LineupRole
+
+  team       Team       @relation(fields: [teamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+  rosterSlot RosterSlot @relation(fields: [teamId, playerId], references: [teamId, playerId], onDelete: Cascade)
+
+  @@unique([teamId, playerId])
+  @@index([leagueId])
+  @@map("lineup_slots")
+}
+
+/// Cópia congelada na trava da rodada: é o que pontua.
+model RoundLineup {
+  id          String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId    String         @map("league_id") @db.Uuid
+  roundId     String         @map("round_id") @db.Uuid
+  teamId      String         @map("team_id") @db.Uuid
+  playerId    String         @map("player_id") @db.Uuid
+  role        LineupRole
+  position    PlayerPosition
+  formation   Formation
+  subbedInFor String?        @map("subbed_in_for") @db.Uuid
+
+  round     Round   @relation(fields: [roundId], references: [id])
+  team      Team    @relation(fields: [teamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+  player    Player  @relation("LineupPlayer", fields: [playerId], references: [id])
+  subbedFor Player? @relation("LineupSubbedFor", fields: [subbedInFor], references: [id])
+
+  @@unique([roundId, teamId, playerId])
+  @@index([leagueId, roundId])
+  @@map("round_lineups")
+}
+
+model PlayerRoundPoints {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId  String   @map("league_id") @db.Uuid
+  roundId   String   @map("round_id") @db.Uuid
+  playerId  String   @map("player_id") @db.Uuid
+  points    Decimal  @default(0) @db.Decimal(6, 2)
+  played    Boolean  @default(false)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  league League @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  round  Round  @relation(fields: [roundId], references: [id])
+  player Player @relation(fields: [playerId], references: [id])
+
+  @@unique([leagueId, roundId, playerId])
+  @@map("player_round_points")
+}
+
+model TeamRoundScore {
+  id        String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId  String      @map("league_id") @db.Uuid
+  roundId   String      @map("round_id") @db.Uuid
+  teamId    String      @map("team_id") @db.Uuid
+  points    Decimal     @default(0) @db.Decimal(7, 2)
+  status    ScoreStatus @default(partial)
+  subs      Json        @default("[]")
+  updatedAt DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  round Round @relation(fields: [roundId], references: [id])
+  team  Team  @relation(fields: [teamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+
+  @@unique([teamId, roundId])
+  @@index([leagueId, roundId])
+  @@map("team_round_scores")
+}
+
+// ---------------------------------------------------------------------------
+// Competição
+// ---------------------------------------------------------------------------
+
+/// away_team_id nulo = folga (bye).
+model Matchup {
+  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId     String        @map("league_id") @db.Uuid
+  roundId      String        @map("round_id") @db.Uuid
+  stage        MatchupStage
+  homeTeamId   String        @map("home_team_id") @db.Uuid
+  awayTeamId   String?       @map("away_team_id") @db.Uuid
+  homePoints   Decimal?      @map("home_points") @db.Decimal(7, 2)
+  awayPoints   Decimal?      @map("away_points") @db.Decimal(7, 2)
+  winnerTeamId String?       @map("winner_team_id") @db.Uuid
+  status       MatchupStatus @default(scheduled)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  round    Round @relation(fields: [roundId], references: [id])
+  homeTeam Team  @relation("MatchupHome", fields: [homeTeamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+  awayTeam Team? @relation("MatchupAway", fields: [awayTeamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+
+  @@index([leagueId, roundId])
+  @@map("matchups")
+}
+
+model Standing {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId      String   @map("league_id") @db.Uuid
+  teamId        String   @unique @map("team_id") @db.Uuid
+  wins          Int      @default(0) @db.SmallInt
+  tablePoints   Int      @default(0) @map("table_points") @db.SmallInt
+  fantasyPoints Decimal  @default(0) @map("fantasy_points") @db.Decimal(8, 2)
+  h2hRank       Int?     @map("h2h_rank") @db.SmallInt
+  position      Int?     @db.SmallInt
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  team Team @relation(fields: [teamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+
+  @@index([leagueId, position])
+  @@map("standings")
+}
+
+// ---------------------------------------------------------------------------
+// Trocas
+// ---------------------------------------------------------------------------
+
+model Trade {
+  id             String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  leagueId       String      @map("league_id") @db.Uuid
+  proposerTeamId String      @map("proposer_team_id") @db.Uuid
+  receiverTeamId String      @map("receiver_team_id") @db.Uuid
+  status         TradeStatus @default(pending)
+  message        String?
+  respondedAt    DateTime?   @map("responded_at") @db.Timestamptz(6)
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  league       League              @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  proposer     Team                @relation("TradeProposer", fields: [proposerTeamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+  receiver     Team                @relation("TradeReceiver", fields: [receiverTeamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+  items        TradeItem[]
+  transactions RosterTransaction[]
+
+  @@index([leagueId, status])
+  @@map("trades")
+}
+
+/// Lados com quantidades diferentes são permitidos se os dois elencos
+/// continuarem com no máximo 18 (S).
+model TradeItem {
+  id         String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tradeId    String @map("trade_id") @db.Uuid
+  leagueId   String @map("league_id") @db.Uuid
+  playerId   String @map("player_id") @db.Uuid
+  fromTeamId String @map("from_team_id") @db.Uuid
+
+  trade    Trade  @relation(fields: [tradeId], references: [id], onDelete: Cascade)
+  player   Player @relation(fields: [playerId], references: [id])
+  fromTeam Team   @relation(fields: [fromTeamId, leagueId], references: [id, leagueId], onDelete: Cascade)
+
+  @@unique([tradeId, playerId])
+  /// Para invalidar propostas pendentes quando um jogador sai do elenco.
+  @@index([leagueId, playerId])
+  @@map("trade_items")
+}
