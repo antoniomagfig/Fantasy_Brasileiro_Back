@@ -1,0 +1,173 @@
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import pg from 'pg';
+import { FOOTBALL_DATA_PROVIDER } from '../../src/data/football-data-provider.js';
+import { SyncService } from '../../src/sports/sync.service.js';
+import { connect, testDatabaseUrl } from './helpers.js';
+import { VolumeProvider } from './volume-provider.js';
+
+/** Latência simulada por consulta, como pelo pooler do Supabase. */
+const LATENCY_MS = 25;
+
+/**
+ * Sincronização com o volume de uma temporada real, com latência em cada
+ * consulta. A versão anterior fazia uma consulta por linha numa transação
+ * só e estourava os 120 s do Prisma contra o Supabase (P2028); aqui o
+ * número de consultas tem que ficar fixo, seja qual for o volume.
+ */
+describe('sincronização com volume real e banco remoto', () => {
+  let app: INestApplication;
+  let sync: SyncService;
+  let db: pg.Client;
+  const provider = new VolumeProvider();
+  let queries = 0;
+
+  beforeAll(async () => {
+    process.env.DATABASE_URL = testDatabaseUrl();
+    delete process.env.SYNC_CRON;
+    const { AppModule } = await import('../../src/app.module.js');
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(FOOTBALL_DATA_PROVIDER)
+      .useValue(provider)
+      .compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+    sync = app.get(SyncService);
+    db = await connect();
+
+    // Conta e atrasa toda consulta do app (o adaptador do Prisma usa pg).
+    const original = Reflect.get(pg.Client.prototype, 'query') as (
+      ...a: unknown[]
+    ) => unknown;
+    vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (
+      this: pg.Client,
+      ...args: unknown[]
+    ) {
+      if (this !== db) queries++;
+      const run = () => original.apply(this, args);
+      if (this === db || typeof args.at(-1) === 'function')
+        return run() as never;
+      return new Promise((resolve) => setTimeout(resolve, LATENCY_MS)).then(
+        run,
+      ) as never;
+    });
+  });
+
+  afterAll(async () => {
+    vi.restoreAllMocks();
+    await app.close();
+    await db.end();
+  });
+
+  const measure = async <T>(fn: () => Promise<T>) => {
+    queries = 0;
+    const start = Date.now();
+    const result = await fn();
+    return { result, queries, ms: Date.now() - start };
+  };
+
+  const count = async (sql: string, params: unknown[] = []) =>
+    Number((await db.query(sql, params)).rows[0].n);
+
+  it('catálogo: 20 clubes, 800 jogadores e 380 partidas com poucas consultas', async () => {
+    const { result, queries: q, ms } = await measure(() => sync.syncCatalog());
+    expect(result).toMatchObject({
+      season: 2031,
+      clubs: { created: 20, updated: 0, skipped: 0 },
+      players: { created: 800, updated: 0, skipped: 0 },
+      matches: { created: 380, updated: 0, skipped: 0 },
+      playersLeft: 0,
+    });
+    expect(result.rounds).toHaveLength(38);
+    // Antes: mais de 2.000 consultas. Agora um número fixo por etapa.
+    expect(q).toBeGreaterThan(0); // o contador funciona
+    expect(q).toBeLessThan(60);
+    expect(ms).toBeLessThan(15_000);
+    process.stderr.write(`\ncatálogo: ${q} consultas em ${ms} ms\n`);
+
+    const season = `(select id from seasons where year = 2031)`;
+    expect(
+      await count(`select count(*) n from players where season_id = ${season}`),
+    ).toBe(800);
+    expect(
+      await count(
+        `select count(*) n from provider_refs where provider = 'volume'`,
+      ),
+    ).toBe(1200);
+    // Trava = primeiro jogo que vale; o adiado (das 18h) não conta.
+    const { rows } = await db.query(
+      `select locks_at from rounds where season_id = ${season} and number = 1`,
+    );
+    expect(rows[0].locks_at.toISOString()).toBe('2031-04-05T19:00:00.000Z');
+  });
+
+  it('rodar de novo atualiza sem duplicar', async () => {
+    const { result, queries: q } = await measure(() => sync.syncCatalog());
+    expect(result).toMatchObject({
+      clubs: { created: 0, updated: 20 },
+      players: { created: 0, updated: 800 },
+      matches: { created: 0, updated: 380 },
+      playersLeft: 0,
+    });
+    expect(q).toBeLessThan(60);
+    expect(
+      await count(
+        `select count(*) n from provider_refs where provider = 'volume'`,
+      ),
+    ).toBe(1200);
+  });
+
+  it('rodada: 440 participações e 1.320 scouts com poucas consultas', async () => {
+    const { result, queries: q } = await measure(() => sync.syncRound(1));
+    // 2 dos 20 clubes estão no jogo adiado; continuam valendo para a rodada.
+    expect(result).toMatchObject({
+      round: 1,
+      appearances: 440,
+      scoutRows: 1320,
+      skippedStats: 0,
+      matches: { created: 0, updated: 10 },
+    });
+    expect(q).toBeLessThan(30);
+    process.stderr.write(`\nrodada: ${q} consultas\n`);
+    const round1 = `(select m.id from matches m join rounds r on r.id = m.round_id
+                      join seasons s on s.id = r.season_id where s.year = 2031 and r.number = 1)`;
+    expect(
+      await count(
+        `select count(*) n from player_match_scouts where match_id in ${round1}`,
+      ),
+    ).toBe(1320);
+    expect(
+      await count(
+        `select count(*) n from player_match_appearances where match_id in ${round1} and played`,
+      ),
+    ).toBe(280);
+  });
+
+  it('correção de scout apaga o que o provedor não manda mais', async () => {
+    provider.scoutVersion = 2;
+    const { result } = await measure(() => sync.syncRound(1));
+    expect(result.scoutRows).toBe(880);
+    const round1 = `(select m.id from matches m join rounds r on r.id = m.round_id
+                      join seasons s on s.id = r.season_id where s.year = 2031 and r.number = 1)`;
+    expect(
+      await count(
+        `select count(*) n from player_match_scouts where match_id in ${round1}`,
+      ),
+    ).toBe(880);
+    provider.scoutVersion = 1;
+  });
+
+  it('jogador que some do provedor vira "left"', async () => {
+    const full = provider.getPlayers.bind(provider);
+    vi.spyOn(provider, 'getPlayers').mockImplementation(async () =>
+      (await full()).slice(10),
+    );
+    const { result } = await measure(() => sync.syncCatalog());
+    expect(result.playersLeft).toBe(10);
+    expect(
+      await count(
+        `select count(*) n from players where status = 'left' and season_id = (select id from seasons where year = 2031)`,
+      ),
+    ).toBe(10);
+  });
+});

@@ -54,16 +54,3 @@ export function scoutRows(line: ScoutLine): { code: Scout; qty: number }[] {
  */
 export const seasonScopedRef = (year: number, providerId: string): string =>
   `${year}/${providerId}`;
-
-/**
- * Trava da rodada = início do primeiro jogo que vale (não adiado).
- * null se nenhum jogo tem horário.
- */
-export function roundLocksAt(
-  matches: { kickoffAt: Date | null; status: MatchStatus }[],
-): Date | null {
-  const times = matches
-    .filter((m) => m.status !== 'postponed' && m.kickoffAt)
-    .map((m) => m.kickoffAt!.getTime());
-  return times.length ? new Date(Math.min(...times)) : null;
-}

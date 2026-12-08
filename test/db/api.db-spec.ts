@@ -159,13 +159,16 @@ describe('API com banco (Cartola simulado)', () => {
   });
 
   describe('sincronização com o provedor', () => {
-    it('sem temporada importada, criar liga dá 409 SEASON_NOT_SYNCED', () =>
-      http
+    it('sem temporada importada, criar liga dá 409 SEASON_NOT_SYNCED', async () => {
+      // Outros arquivos podem ter deixado uma temporada como atual.
+      await db.query('update seasons set is_current = false');
+      await http
         .post('/v1/leagues')
         .set(as('ana'))
         .send({ name: 'Liga Cedo', teamName: 'Time' })
         .expect(409)
-        .expect((r) => expect(r.body.code).toBe('SEASON_NOT_SYNCED')));
+        .expect((r) => expect(r.body.code).toBe('SEASON_NOT_SYNCED'));
+    });
 
     it('catálogo: temporada, 38 rodadas, clubes, jogadores e partidas', async () => {
       const res = await http
