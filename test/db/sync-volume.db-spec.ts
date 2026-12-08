@@ -170,4 +170,38 @@ describe('sincronização com volume real e banco remoto', () => {
       ),
     ).toBe(10);
   });
+
+  it('intervalo de rodadas: uma de cada vez, com consultas por rodada fixas', async () => {
+    const { result, queries: q } = await measure(() => sync.syncRounds(2, 6));
+    expect(result).toMatchObject({ season: 2031, from: 2, to: 6, failed: [] });
+    expect(result.rounds.map((r) => r.round)).toEqual([2, 3, 4, 5, 6]);
+    expect(result.totals).toMatchObject({
+      appearances: 2200,
+      scoutRows: 6600,
+      skippedStats: 0,
+    });
+    // Preparação + cerca de 20 por rodada, sem crescer com o volume.
+    expect(q).toBeLessThan(10 + 5 * 25);
+  });
+
+  it('falha numa rodada não para as outras', async () => {
+    const original = provider.getRoundStats.bind(provider);
+    const spy = vi
+      .spyOn(provider, 'getRoundStats')
+      .mockImplementation((round) =>
+        round === 8
+          ? Promise.reject(new Error('provedor fora do ar'))
+          : original(round),
+      );
+    const result = await sync.syncRounds(7, 9);
+    spy.mockRestore();
+    expect(result.rounds.map((r) => r.round)).toEqual([7, 9]);
+    expect(result.failed).toEqual([
+      { round: 8, message: 'provedor fora do ar' },
+    ]);
+    // Rodar de novo só a que falhou resolve (idempotente).
+    const again = await sync.syncRounds(8, 8);
+    expect(again.failed).toEqual([]);
+    expect(again.totals.scoutRows).toBe(1320);
+  });
 });

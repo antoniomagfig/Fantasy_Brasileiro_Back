@@ -26,7 +26,8 @@
     "db:migrate:dev": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:migrate:status": "prisma migrate status",
-    "test:db": "vitest run --config ./vitest.config.db.ts"
+    "test:db": "vitest run --config ./vitest.config.db.ts",
+    "sync:rounds": "node scripts/sync-rounds.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",

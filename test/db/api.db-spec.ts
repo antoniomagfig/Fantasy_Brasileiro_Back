@@ -220,6 +220,42 @@ describe('API com banco (Cartola simulado)', () => {
       expect(again.body.scoutRows).toBe(res.body.scoutRows);
     });
 
+    it('intervalo de rodadas pela rota interna', async () => {
+      const res = await http
+        .post('/v1/internal/ingest/rounds?from=37&to=38')
+        .set('Authorization', `Bearer ${SERVICE_KEY}`)
+        .expect(200);
+      // A fixture só tem dados da 38; a 37 vem vazia (204 do Cartola).
+      expect(res.body).toMatchObject({
+        season: 2026,
+        from: 37,
+        to: 38,
+        failed: [],
+      });
+      expect(res.body.rounds.map((r: { round: number }) => r.round)).toEqual([
+        37, 38,
+      ]);
+      expect(res.body.rounds[0]).toMatchObject({
+        appearances: 0,
+        scoutRows: 0,
+      });
+      expect(res.body.totals.scoutRows).toBe(res.body.rounds[1].scoutRows);
+      // Sem "to": até a rodada atual do provedor (38 na fixture).
+      const open = await http
+        .post('/v1/internal/ingest/rounds?from=38')
+        .set('Authorization', `Bearer ${SERVICE_KEY}`)
+        .expect(200);
+      expect(open.body.to).toBe(38);
+      await http
+        .post('/v1/internal/ingest/rounds?from=10&to=5')
+        .set('Authorization', `Bearer ${SERVICE_KEY}`)
+        .expect(400);
+      await http
+        .post('/v1/internal/ingest/rounds?from=1&to=2')
+        .set(as('ana'))
+        .expect(403);
+    });
+
     it('rodada fora de 1..38: 400', () =>
       http
         .post('/v1/internal/ingest/rounds/39')
