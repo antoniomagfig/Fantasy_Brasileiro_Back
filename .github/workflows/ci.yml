@@ -8,16 +8,34 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      # Postgres comum para os testes de banco. A migração de RLS cria
+      # imitações mínimas de auth e realtime quando não está no Supabase.
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/fantasy_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+      # O postinstall roda `prisma generate`.
       - run: npm ci
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:e2e
+      - run: npm run test:db
       - run: npm run build

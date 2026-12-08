@@ -6,6 +6,7 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import { Public } from '../auth/decorators.js';
 import {
   Club,
   Match,
@@ -21,9 +22,11 @@ import { RoundPipe } from './round.pipe.js';
 
 /**
  * Leitura direta do provedor, já no formato interno. Serve para
- * conferir o adaptador; o app vai ler do banco quando ele existir.
+ * conferir o adaptador. O app lê os dados importados pelas rotas /v1.
+ * Sem login, para facilitar a conferência em desenvolvimento.
  */
 @ApiTags('data')
+@Public()
 @ApiBadGatewayResponse({ description: 'O provedor de dados falhou' })
 @Controller('data')
 export class DataController {

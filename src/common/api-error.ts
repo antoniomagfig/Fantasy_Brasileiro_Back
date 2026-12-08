@@ -1,0 +1,72 @@
+import { HttpException, HttpStatus } from '@nestjs/common';
+import { ApiProperty } from '@nestjs/swagger';
+
+/**
+ * Códigos legíveis que o app usa para mostrar a mensagem certa.
+ * Novos códigos entram aqui.
+ */
+export const ERROR_CODES = [
+  'VALIDATION',
+  'UNAUTHORIZED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'CONFLICT',
+  'SEASON_NOT_SYNCED',
+  'LEAGUE_NOT_IN_SETUP',
+  'LEAGUE_FULL',
+  'LEAGUE_FINISHED',
+  'ALREADY_IN_LEAGUE',
+  'INVALID_INVITE',
+  'SIZE_BELOW_TEAMS',
+  'ROUNDS_DONT_FIT',
+  'PLAYOFF_FORMAT_NEEDS_8',
+  'COMMISSIONER_CANNOT_LEAVE',
+  'UNKNOWN_SCOUT',
+  'START_ROUND_PASSED',
+  'AUTH_NOT_CONFIGURED',
+  'INTERNAL',
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+export class ApiErrorDto {
+  @ApiProperty({ example: 409 })
+  statusCode: number;
+
+  @ApiProperty({ enum: ERROR_CODES, example: 'LEAGUE_FULL' })
+  code: ErrorCode;
+
+  @ApiProperty({ example: 'A liga já tem todos os times' })
+  message: string;
+
+  @ApiProperty({
+    required: false,
+    description: 'Detalhes de validação, quando houver',
+    type: 'array',
+    items: { type: 'object' },
+  })
+  details?: unknown[];
+}
+
+/** Erro com código legível para o app. */
+export class ApiError extends HttpException {
+  constructor(
+    status: HttpStatus,
+    readonly code: ErrorCode,
+    message: string,
+    details?: unknown[],
+  ) {
+    super({ statusCode: status, code, message, details }, status);
+  }
+
+  static notFound(message: string): ApiError {
+    return new ApiError(HttpStatus.NOT_FOUND, 'NOT_FOUND', message);
+  }
+
+  static forbidden(message: string): ApiError {
+    return new ApiError(HttpStatus.FORBIDDEN, 'FORBIDDEN', message);
+  }
+
+  static conflict(code: ErrorCode, message: string): ApiError {
+    return new ApiError(HttpStatus.CONFLICT, code, message);
+  }
+}

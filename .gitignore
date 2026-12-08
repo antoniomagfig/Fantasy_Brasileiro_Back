@@ -7,3 +7,6 @@ coverage/
 !.env.example
 .DS_Store
 *.log
+
+# Cliente do Prisma (gerado no npm install)
+src/generated/
