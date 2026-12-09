@@ -16,7 +16,9 @@ import type { ProviderEntity, Season } from '../generated/prisma/client.js';
 import type {
   CatalogSyncResultDto,
   EntityCountsDto,
+  RoundSyncFailureDto,
   RoundSyncResultDto,
+  RoundsSyncResultDto,
 } from './sync.dto.js';
 import {
   scoutRows,
@@ -96,15 +98,83 @@ export class SyncService {
 
   /** Partidas e scouts de uma rodada da temporada atual. */
   async syncRound(round: number): Promise<RoundSyncResultDto> {
+    const { season, clubIds } = await this.prepareRounds();
+    return this.ingestRound(season, clubIds, round);
+  }
+
+  /**
+   * Partidas e scouts de várias rodadas, uma de cada vez. Cada rodada tem
+   * as suas próprias transações curtas, então o intervalo inteiro nunca
+   * segura uma transação aberta. Falha numa rodada não para as outras: ela
+   * vai para `failed` e basta rodar de novo (é idempotente).
+   */
+  async syncRounds(from: number, to?: number): Promise<RoundsSyncResultDto> {
+    const prepared = await this.prepareRounds();
+    const { season, clubIds } = prepared;
+    // Sem `to`, vai até a rodada atual do provedor.
+    const last = Math.max(
+      from,
+      Math.min(to ?? prepared.currentRound, ROUNDS_PER_SEASON),
+    );
+    to = last;
+    const rounds: RoundSyncResultDto[] = [];
+    const failed: RoundSyncFailureDto[] = [];
+    const total = to - from + 1;
+    const started = Date.now();
+    for (let round = from; round <= to; round++) {
+      const done = round - from + 1;
+      try {
+        const r = await this.ingestRound(season, clubIds, round);
+        rounds.push(r);
+        this.logger.log(
+          `Rodada ${round} (${done}/${total}): ${r.appearances} participações, ${r.scoutRows} scouts`,
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        failed.push({ round, message });
+        this.logger.error(
+          `Rodada ${round} (${done}/${total}) falhou: ${message}`,
+        );
+      }
+    }
+    const result: RoundsSyncResultDto = {
+      season: season.year,
+      from,
+      to,
+      rounds,
+      failed,
+      totals: {
+        appearances: rounds.reduce((n, r) => n + r.appearances, 0),
+        scoutRows: rounds.reduce((n, r) => n + r.scoutRows, 0),
+        skippedStats: rounds.reduce((n, r) => n + r.skippedStats, 0),
+      },
+      elapsedMs: Date.now() - started,
+    };
+    this.logger.log(
+      `Rodadas ${from} a ${to}: ${rounds.length} ok, ${failed.length} com falha, ${result.totals.scoutRows} scouts em ${result.elapsedMs} ms`,
+    );
+    return result;
+  }
+
+  /** Temporada atual do provedor e os clubes já importados dela. */
+  private async prepareRounds() {
     const status = await this.provider.getRoundStatus();
-    const [matches, stats] = await Promise.all([
-      this.provider.getMatches(round),
-      this.provider.getRoundStats(round),
-    ]);
     const season = await this.upsertSeason(status.season);
     const clubIds = await this.prisma.transaction((tx) =>
       this.refMap(tx, 'club', season.year),
     );
+    return { season, clubIds, currentRound: status.currentRound };
+  }
+
+  private async ingestRound(
+    season: Season,
+    clubIds: Map<string, string>,
+    round: number,
+  ): Promise<RoundSyncResultDto> {
+    const [matches, stats] = await Promise.all([
+      this.provider.getMatches(round),
+      this.provider.getRoundStats(round),
+    ]);
     const matchCounts = counts();
     await this.upsertMatches(
       season,

@@ -46,3 +46,32 @@ export class RoundSyncResultDto {
   })
   locksAt: string | null;
 }
+
+export class RoundSyncFailureDto {
+  @ApiProperty({ example: 12 }) round: number;
+  @ApiProperty({ example: '[cartola] timeout' }) message: string;
+}
+
+export class RoundsTotalsDto {
+  @ApiProperty() appearances: number;
+  @ApiProperty() scoutRows: number;
+  @ApiProperty() skippedStats: number;
+}
+
+export class RoundsSyncResultDto {
+  @ApiProperty({ example: 2026 }) season: number;
+  @ApiProperty({ example: 1 }) from: number;
+  @ApiProperty({ example: 38 }) to: number;
+  @ApiProperty({
+    type: [RoundSyncResultDto],
+    description: 'Rodadas importadas',
+  })
+  rounds: RoundSyncResultDto[];
+  @ApiProperty({
+    type: [RoundSyncFailureDto],
+    description: 'Rodadas que falharam; rode de novo só elas',
+  })
+  failed: RoundSyncFailureDto[];
+  @ApiProperty({ type: RoundsTotalsDto }) totals: RoundsTotalsDto;
+  @ApiProperty({ example: 41250 }) elapsedMs: number;
+}

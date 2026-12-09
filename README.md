@@ -25,6 +25,7 @@ npm run start:dev      # http://localhost:3000
 | `npm run test:db`                 | testes com Postgres (migrações, RLS, rotas) |
 | `npm run db:migrate:dev`          | gera migração a partir do schema.prisma     |
 | `npm run db:migrate:deploy`       | aplica as migrações pendentes               |
+| `npm run sync:rounds`             | importa os scouts rodada a rodada pela API  |
 | `npm run lint`                    | oxlint                                      |
 | `npm run format` / `format:check` | Prettier                                    |
 | `npm run typecheck`               | TypeScript sem gerar arquivos               |
@@ -119,7 +120,7 @@ Todas as rotas `/v1` pedem `Authorization: Bearer <access token do Supabase>`. O
 - **Perfil**: `GET/PATCH /v1/me`, `POST /v1/me/push-tokens`, `DELETE /v1/me/push-tokens/:token`.
 - **Ligas**: `POST /v1/leagues`, `GET/PATCH /v1/leagues/:id`, `GET/PUT /v1/leagues/:id/scoring`, `POST /v1/leagues/join`, `POST /v1/leagues/:id/invite-code`, `DELETE /v1/leagues/:id/teams/:teamId`, `POST /v1/leagues/:id/teams/:teamId/handover`, `PATCH /v1/teams/:id`.
 - **Dados esportivos**: `GET /v1/seasons/current`, `/v1/clubs`, `/v1/players`, `/v1/scoring/defaults`, `/v1/formations`.
-- **Interno** (Bearer = `SUPABASE_SERVICE_ROLE_KEY`): `POST /v1/internal/sync/catalog` (temporada, 38 rodadas, clubes, jogadores e calendário) e `POST /v1/internal/ingest/rounds/:number` (jogos e scouts da rodada). Com `SYNC_CRON`, os dois rodam sozinhos, com advisory lock para só uma instância trabalhar. A gravação é em lote (`createMany` e `unnest`), em transações curtas com um número fixo de consultas por etapa (cerca de 20 para o catálogo inteiro), porque pelo pooler do Supabase cada consulta é uma ida e volta pela rede.
+- **Interno** (Bearer = `SUPABASE_SERVICE_ROLE_KEY`): `POST /v1/internal/sync/catalog` (temporada, 38 rodadas, clubes, jogadores e calendário) e `POST /v1/internal/ingest/rounds/:number` (jogos e scouts da rodada) e `POST /v1/internal/ingest/rounds?from=1&to=38` (várias rodadas, uma de cada vez; sem `to`, vai até a rodada atual). Com `SYNC_CRON`, os dois rodam sozinhos, com advisory lock para só uma instância trabalhar. A gravação é em lote (`createMany` e `unnest`), em transações curtas com um número fixo de consultas por etapa (cerca de 20 para o catálogo inteiro), porque pelo pooler do Supabase cada consulta é uma ida e volta pela rede.
 
 - **Draft**: `GET/PUT /v1/leagues/:id/draft`, `POST /v1/leagues/:id/draft/start`, `/picks`, `/pause`, `/resume`, `GET/PUT /v1/teams/:id/draft-queue`, `PATCH /v1/teams/:id/auto-draft`. Detalhes na seção abaixo.
 
@@ -148,3 +149,15 @@ Ainda não feito: push "sua vez" (Expo), confrontos da fase de liga no fim do dr
 - A validação do JWT pelo JWKS (chaves assimétricas) não foi testada contra um projeto real; os testes usam o modo HS256.
 - A sincronização não rodou contra a API real do Cartola (só com as fixtures).
 - A conexão pelo pooler do Supabase (`?pgbouncer=true`, modo transação) não foi testada.
+
+### Carregar os scouts da temporada
+
+Com a API rodando e o catálogo já importado (`POST /v1/internal/sync/catalog`):
+
+```bash
+npm run sync:rounds                        # da rodada 1 até a atual
+npm run sync:rounds -- --from 10 --to 20   # um intervalo
+npm run sync:rounds -- --api https://...   # outra API (padrão: localhost:PORT)
+```
+
+O script lê `SUPABASE_SERVICE_ROLE_KEY` do `.env` e chama `POST /v1/internal/ingest/rounds/:n` uma rodada por vez, com uma nova tentativa em caso de erro e o progresso no terminal. É idempotente: rodar de novo só atualiza. No fim, lista as rodadas que falharam.
