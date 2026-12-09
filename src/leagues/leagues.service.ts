@@ -38,7 +38,10 @@ const PROBLEM_MESSAGES: Record<SettingsProblem, string> = {
   PLAYOFF_FORMAT_NEEDS_8: 'Quartas de final só com 8 times ou mais',
   ROUNDS_DONT_FIT:
     'A liga não cabe nas 38 rodadas: comece antes ou use menos times',
-  START_ROUND_PASSED: 'A rodada de início já travou',
+  START_ROUND_PASSED:
+    'A rodada de início já travou: escolha a primeira rodada ainda aberta ou uma depois dela',
+  NO_OPEN_ROUND:
+    'Nenhuma rodada do Brasileirão está aberta agora (a temporada acabou ou o calendário ainda não saiu). Dá para criar ligas quando a próxima temporada abrir.',
 };
 
 @Injectable()

@@ -268,6 +268,29 @@ export class RoundsTickResultDto {
   @ApiProperty({ type: [Number] }) settled: number[];
 }
 
+export class ReplayResetResultDto {
+  @ApiProperty({ example: 2026 }) season: number;
+  @ApiProperty({ example: 1 }) from: number;
+  @ApiProperty({ description: 'Rodadas reabertas', example: 38 })
+  reopened: number;
+}
+
+export class ReplayAdvanceResultDto {
+  @ApiProperty({ example: 1 }) round: number;
+  @ApiProperty({ description: 'A rodada travou nesta chamada' })
+  locked: boolean;
+  @ApiProperty({ description: 'A rodada fechou nesta chamada' })
+  closed: boolean;
+  @ApiProperty({
+    enum: ['scheduled', 'locked', 'live', 'closed', 'settled'],
+  })
+  status: string;
+  @ApiProperty({ description: 'Ligas pontuadas' }) leagues: number;
+  @ApiProperty({ description: 'Scouts importados da rodada' })
+  scoutRows: number;
+  @ApiProperty({ type: [String] }) warnings: string[];
+}
+
 /** Só para documentar no Swagger os eventos dos canais league: e live:. */
 export class CompetitionEventDocDto {
   @ApiProperty({

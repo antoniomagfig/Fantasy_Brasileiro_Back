@@ -109,7 +109,8 @@ export class RoundsService {
     }, 60_000);
   }
 
-  private async lockRound(tx: Tx, roundId: string, number: number) {
+  /** Trava a rodada (a linha já deve estar travada pela transação). */
+  async lockRound(tx: Tx, roundId: string, number: number): Promise<void> {
     await tx.round.update({
       where: { id: roundId },
       data: { status: 'locked' },

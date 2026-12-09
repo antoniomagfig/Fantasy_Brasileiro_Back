@@ -54,7 +54,10 @@ describe('checkSettings', () => {
     expect(checkSettings({ ...base, startRound: 4 }, 5)).toBe(
       'START_ROUND_PASSED',
     );
-    expect(checkSettings(base, null)).toBe('START_ROUND_PASSED');
+  });
+
+  it('sem nenhuma rodada aberta (temporada encerrada), explica isso', () => {
+    expect(checkSettings(base, null)).toBe('NO_OPEN_ROUND');
   });
 
   it('a liga precisa caber nas 38 rodadas', () => {

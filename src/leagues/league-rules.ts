@@ -53,7 +53,10 @@ export function latestStartRound(size: number, format: PlayoffFormat): number {
 }
 
 export type SettingsProblem =
-  'PLAYOFF_FORMAT_NEEDS_8' | 'ROUNDS_DONT_FIT' | 'START_ROUND_PASSED';
+  | 'PLAYOFF_FORMAT_NEEDS_8'
+  | 'ROUNDS_DONT_FIT'
+  | 'START_ROUND_PASSED'
+  | 'NO_OPEN_ROUND';
 
 /**
  * Confere as regras que cruzam campos. Os limites de cada campo (4 a 12
@@ -67,7 +70,8 @@ export function checkSettings(
   if (s.playoffFormat === 'quarters' && s.size < 8) {
     return 'PLAYOFF_FORMAT_NEEDS_8';
   }
-  if (firstOpenRound === null || s.startRound < firstOpenRound) {
+  if (firstOpenRound === null) return 'NO_OPEN_ROUND';
+  if (s.startRound < firstOpenRound) {
     return 'START_ROUND_PASSED';
   }
   if (leagueEndRound(s) > ROUNDS_PER_SEASON) return 'ROUNDS_DONT_FIT';

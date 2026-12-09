@@ -28,6 +28,11 @@ export class CurrentSeasonDto {
     description: 'Hora do servidor, para o app corrigir o relógio',
   })
   serverNow: string;
+  @ApiProperty({
+    description:
+      'Modo replay ligado (SEASON_REPLAY): calendário simulado, só em desenvolvimento',
+  })
+  replay: boolean;
 }
 
 export class ClubDto {

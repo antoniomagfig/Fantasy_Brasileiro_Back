@@ -1,4 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import type {
   Club as DomainClub,
@@ -12,6 +13,7 @@ import {
 } from '../data/football-data-provider.js';
 import { ROUNDS_PER_SEASON } from '../data/round.pipe.js';
 import { RoundsService } from '../competition/rounds.service.js';
+import type { Env } from '../config/env.js';
 import { PrismaService, type Tx } from '../database/prisma.service.js';
 import type { ProviderEntity, Season } from '../generated/prisma/client.js';
 import type {
@@ -55,6 +57,7 @@ export class SyncService {
     @Inject(FOOTBALL_DATA_PROVIDER)
     private readonly provider: FootballDataProvider,
     private readonly rounds: RoundsService,
+    private readonly config: ConfigService<Env, true>,
   ) {}
 
   /** Temporada, rodadas, clubes, jogadores e o calendário das 38 rodadas. */
@@ -464,7 +467,9 @@ export class SyncService {
       c.updated += toUpdate.length;
 
       // Trava = início do primeiro jogo que vale (não adiado). Só se move
-      // enquanto a rodada não travou.
+      // enquanto a rodada não travou. No modo replay o calendário é
+      // simulado (rodadas sem locks_at até /internal/replay/advance).
+      if (this.config.get('SEASON_REPLAY', { infer: true })) return;
       await tx.$executeRaw`
         update public.rounds as r
            set locks_at = (

@@ -8,46 +8,61 @@ const postgresUrl = z
   .string()
   .regex(/^postgres(ql)?:\/\//, 'deve começar com postgresql://');
 
-export const envSchema = z.object({
-  NODE_ENV: z
-    .enum(['development', 'test', 'production'])
-    .default('development'),
-  PORT: z.coerce.number().int().positive().default(3000),
-  SWAGGER_ENABLED: z
-    .enum(['true', 'false'])
-    .default('true')
-    .transform((v) => v === 'true'),
-  DATA_PROVIDER: z.enum(DATA_PROVIDERS).default('cartola'),
-  CARTOLA_BASE_URL: z.url().default('https://api.cartola.globo.com'),
-  CARTOLA_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
-  /**
-   * Conexão direta com o Postgres do Supabase (string do pooler). O NestJS
-   * grava por aqui, ignorando a RLS. Sem ela, as rotas que usam o banco
-   * respondem 503.
-   */
-  DATABASE_URL: postgresUrl.optional(),
-  /** Pooler em modo sessão: só a CLI do Prisma usa (prisma.config.ts). */
-  DIRECT_URL: postgresUrl.optional(),
-  DATABASE_POOL_MAX: z.coerce.number().int().positive().default(10),
-  /** Projeto Supabase: emissor do JWT e JWKS em /auth/v1/.well-known/jwks.json. */
-  SUPABASE_URL: z.url().optional(),
-  /** Segredo HS256 legado do JWT. Se existir, é usado no lugar do JWKS. */
-  SUPABASE_JWT_SECRET: z.string().min(16).optional(),
-  /** Chave de serviço: autoriza as rotas /v1/internal (Bearer). */
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
-  /**
-   * Intervalo do relógio do draft (escolha automática e início agendado).
-   * 0 desliga, por exemplo numa instância que só serve leitura.
-   */
-  DRAFT_CLOCK_MS: z.coerce.number().int().min(0).default(1000),
-  /**
-   * Intervalo do relógio das rodadas (trava da escalação, fechamento e fim
-   * da janela de correção). 0 desliga.
-   */
-  ROUNDS_CLOCK_MS: z.coerce.number().int().min(0).default(30000),
-  // Cron da sincronização com o provedor, ex.: "0 0 */6 * * *". Vazio = desligada.
-  SYNC_CRON: z.string().min(1).optional(),
-});
+export const envSchema = z
+  .object({
+    NODE_ENV: z
+      .enum(['development', 'test', 'production'])
+      .default('development'),
+    PORT: z.coerce.number().int().positive().default(3000),
+    SWAGGER_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((v) => v === 'true'),
+    DATA_PROVIDER: z.enum(DATA_PROVIDERS).default('cartola'),
+    CARTOLA_BASE_URL: z.url().default('https://api.cartola.globo.com'),
+    CARTOLA_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+    /**
+     * Conexão direta com o Postgres do Supabase (string do pooler). O NestJS
+     * grava por aqui, ignorando a RLS. Sem ela, as rotas que usam o banco
+     * respondem 503.
+     */
+    DATABASE_URL: postgresUrl.optional(),
+    /** Pooler em modo sessão: só a CLI do Prisma usa (prisma.config.ts). */
+    DIRECT_URL: postgresUrl.optional(),
+    DATABASE_POOL_MAX: z.coerce.number().int().positive().default(10),
+    /** Projeto Supabase: emissor do JWT e JWKS em /auth/v1/.well-known/jwks.json. */
+    SUPABASE_URL: z.url().optional(),
+    /** Segredo HS256 legado do JWT. Se existir, é usado no lugar do JWKS. */
+    SUPABASE_JWT_SECRET: z.string().min(16).optional(),
+    /** Chave de serviço: autoriza as rotas /v1/internal (Bearer). */
+    SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
+    /**
+     * Intervalo do relógio do draft (escolha automática e início agendado).
+     * 0 desliga, por exemplo numa instância que só serve leitura.
+     */
+    DRAFT_CLOCK_MS: z.coerce.number().int().min(0).default(1000),
+    /**
+     * Intervalo do relógio das rodadas (trava da escalação, fechamento e fim
+     * da janela de correção). 0 desliga.
+     */
+    ROUNDS_CLOCK_MS: z.coerce.number().int().min(0).default(30000),
+    // Cron da sincronização com o provedor, ex.: "0 0 */6 * * *". Vazio = desligada.
+    SYNC_CRON: z.string().min(1).optional(),
+    /**
+     * Modo replay (só desenvolvimento e teste): a temporada atual vira um
+     * calendário simulado. As rotas /v1/internal/replay reabrem as rodadas
+     * e as jogam uma a uma com os scouts já importados, e a sincronização
+     * deixa de mexer em locks_at. Proibido com NODE_ENV=production.
+     */
+    SEASON_REPLAY: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
+  })
+  .refine((env) => !(env.SEASON_REPLAY && env.NODE_ENV === 'production'), {
+    path: ['SEASON_REPLAY'],
+    message: 'o modo replay não pode ser ligado com NODE_ENV=production',
+  });
 
 export type Env = z.infer<typeof envSchema>;
 
