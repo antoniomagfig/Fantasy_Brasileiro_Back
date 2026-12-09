@@ -658,5 +658,65 @@ describe('API com banco (Cartola simulado)', () => {
 
     it('id que não é uuid: 400', () =>
       http.get('/v1/leagues/abc').set(as('ana')).expect(400));
+
+    it('ficha do jogador: jogo a jogo, pontos pela tabela da liga e dono', async () => {
+      const { rows } = await db.query<{ player_id: string; qty: number }>(
+        `select player_id, qty from player_match_scouts
+          where scout_code = 'GOAL' order by qty desc, player_id limit 1`,
+      );
+      const scorer = rows[0]!;
+      const standard = await http
+        .get(`/v1/players/${scorer.player_id}`)
+        .set(as('ana'))
+        .expect(200);
+      expect(standard.body.leagueId).toBeNull();
+      expect(standard.body.owner).toBeNull();
+      const r38 = standard.body.rounds.find(
+        (r: { round: number }) => r.round === 38,
+      );
+      expect(r38.played).toBe(true);
+      const goal = r38.scouts.find((s: { code: string }) => s.code === 'GOAL');
+      expect(goal).toMatchObject({ shortCode: 'G', qty: scorer.qty });
+      expect(goal.points).toBe(scorer.qty * 8);
+      expect(standard.body.roundsPlayed).toBeGreaterThanOrEqual(1);
+
+      // A liga pôs o gol a 10 e o jogador está no time da Ana.
+      const { body: league } = await http
+        .get(`/v1/leagues/${leagueId}`)
+        .set(as('ana'))
+        .expect(200);
+      const anaTeam = league.teams.find((t: { isMine: boolean }) => t.isMine);
+      await db.query(
+        `insert into roster_slots (league_id, team_id, player_id, slot_no, acquired_via)
+         values ($1, $2, $3, 1, 'free_agency')`,
+        [leagueId, anaTeam.id, scorer.player_id],
+      );
+      const inLeague = await http
+        .get(`/v1/players/${scorer.player_id}?league=${leagueId}`)
+        .set(as('ana'))
+        .expect(200);
+      const goal38 = inLeague.body.rounds
+        .find((r: { round: number }) => r.round === 38)
+        .scouts.find((s: { code: string }) => s.code === 'GOAL');
+      expect(goal38.points).toBe(scorer.qty * 10);
+      expect(inLeague.body.owner).toEqual({
+        teamId: anaTeam.id,
+        teamName: anaTeam.name,
+        isMine: true,
+      });
+      await db.query('delete from roster_slots where player_id = $1', [
+        scorer.player_id,
+      ]);
+
+      // Liga de outro: 404; jogador que não existe: 404.
+      await http
+        .get(`/v1/players/${scorer.player_id}?league=${leagueId}`)
+        .set(as('caio'))
+        .expect(404);
+      await http
+        .get('/v1/players/00000000-0000-4000-8000-000000000000')
+        .set(as('ana'))
+        .expect(404);
+    });
   });
 });
