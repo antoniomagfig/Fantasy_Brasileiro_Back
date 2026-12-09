@@ -141,6 +141,14 @@ export class MatchupSideDto {
   @ApiProperty({ example: 'Os Boleiros' }) teamName: string;
   @ApiProperty({ type: Number, nullable: true, example: 54.3 })
   points: number | null;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 1,
+    description:
+      'Mata-mata: posição na classificação da fase de liga (empate avança o menor). Nulo na fase de liga.',
+  })
+  seed: number | null;
 }
 
 export class MatchupDto {
@@ -161,12 +169,53 @@ export class MatchupDto {
   })
   away: MatchupSideDto | null;
   @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      'Mata-mata: posição na chave da fase; vencedores de 2k-1 e 2k se enfrentam no slot k da fase seguinte',
+  })
+  bracketSlot: number | null;
+  @ApiProperty({
     format: 'uuid',
     nullable: true,
     type: String,
-    description: 'null em empate, folga ou antes do fim',
+    description:
+      'null antes do fim, e na fase de liga em empate ou folga. No mata-mata o empate vai para a melhor campanha.',
   })
   winnerTeamId: string | null;
+}
+
+export class PlayoffStageDto {
+  @ApiProperty({ enum: ['quarter', 'semi', 'final'] })
+  stage: string;
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 10,
+    description:
+      'Rodada do Brasileirão da fase; null até a tabela da fase de liga existir',
+  })
+  round: number | null;
+  @ApiProperty({
+    type: [MatchupDto],
+    description: 'Vazia até a fase anterior (ou a fase de liga) terminar',
+  })
+  matchups: MatchupDto[];
+}
+
+export class PlayoffsDto {
+  @ApiProperty({ enum: ['semi', 'quarters'] })
+  format: string;
+  @ApiProperty({ example: 4, description: 'Times que vão ao mata-mata' })
+  teams: number;
+  @ApiProperty({
+    enum: ['setup', 'drafting', 'regular', 'playoffs', 'finished'],
+  })
+  leagueStatus: string;
+  @ApiProperty({ type: [PlayoffStageDto] })
+  stages: PlayoffStageDto[];
+  @ApiProperty({ format: 'uuid', nullable: true, type: String })
+  championTeamId: string | null;
 }
 
 export class MatchupDetailDto {
@@ -222,9 +271,15 @@ export class RoundsTickResultDto {
 /** Só para documentar no Swagger os eventos dos canais league: e live:. */
 export class CompetitionEventDocDto {
   @ApiProperty({
-    enum: ['round_locked', 'round_closed', 'scores_updated'],
+    enum: [
+      'round_locked',
+      'round_closed',
+      'scores_updated',
+      'playoffs_updated',
+      'league_finished',
+    ],
     description:
-      'round_locked e round_closed no canal league:{league_id}; scores_updated no canal live:{league_id}.',
+      'round_locked, round_closed, playoffs_updated (chave do mata-mata mudou: recarregue /playoffs) e league_finished (championTeamId) no canal league:{league_id}; scores_updated no canal live:{league_id}.',
   })
   event: string;
 

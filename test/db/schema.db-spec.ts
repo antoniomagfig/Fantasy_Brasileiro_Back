@@ -149,6 +149,10 @@ describe('migrações: restrições, triggers e RLS', () => {
     });
 
     it('histórico de transações é imutável', async () => {
+      // Dispensa e contratação só com a liga em andamento.
+      await db.query(`update leagues set status = 'regular' where id = $1`, [
+        leagueId,
+      ]);
       const {
         rows: [t],
       } = await db.query(
@@ -162,6 +166,9 @@ describe('migrações: restrições, triggers e RLS', () => {
         ]),
         'P0001',
       );
+      await db.query(`update leagues set status = 'setup' where id = $1`, [
+        leagueId,
+      ]);
     });
 
     it('pontos da liga entre -10 e +10', async () => {
@@ -349,6 +356,10 @@ describe('migrações: restrições, triggers e RLS', () => {
         `insert into teams (league_id, owner_id, name, updated_at) values ($1, $2, 'Dave FC', now())`,
         [leagueId, dave],
       );
+      // Trocas só na fase de liga.
+      await db.query(`update leagues set status = 'regular' where id = $1`, [
+        leagueId,
+      ]);
       const {
         rows: [trade],
       } = await db.query(

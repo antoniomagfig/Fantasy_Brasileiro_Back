@@ -535,6 +535,7 @@ function toTeamDto(
     draftSlot: t.draftSlot,
     isMine: t.ownerId === userId,
     isCommissioner: t.ownerId !== null && t.ownerId === commissionerId,
+    eliminated: t.eliminatedAt !== null,
   };
 }
 
@@ -557,6 +558,7 @@ function toLeagueDto(l: LeagueWithTeams, userId: string): LeagueDto {
       faAddsPerRound: l.faAddsPerRound,
     },
     teams: l.teams.map((t) => toTeamDto(t, l.commissionerId, userId)),
+    championTeamId: l.championTeamId,
     createdAt: l.createdAt.toISOString(),
   };
 }

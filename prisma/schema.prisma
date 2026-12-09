@@ -460,11 +460,15 @@ model League {
   inviteCode     String        @unique @map("invite_code")
   /// Semente do sorteio, 4º critério de desempate (S). Gerada pela API.
   tiebreakSeed   Int           @map("tiebreak_seed")
+  /// Vencedor da final do mata-mata; a liga vira finished junto.
+  championTeamId String?       @map("champion_team_id") @db.Uuid
+  finishedAt     DateTime?     @map("finished_at") @db.Timestamptz(6)
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   season            Season              @relation(fields: [seasonId], references: [id])
   commissioner      Profile             @relation(fields: [commissionerId], references: [id])
+  champion          Team?               @relation("LeagueChampion", fields: [championTeamId], references: [id], onDelete: SetNull)
   scoring           LeagueScoring[]
   teams             Team[]
   draft             Draft?
@@ -521,6 +525,7 @@ model Team {
   homeMatchups       Matchup[]           @relation("MatchupHome")
   awayMatchups       Matchup[]           @relation("MatchupAway")
   standings          Standing[]
+  championOf         League[]            @relation("LeagueChampion")
 
   @@unique([id, leagueId])
   @@unique([leagueId, ownerId])
@@ -756,6 +761,13 @@ model Matchup {
   awayPoints   Decimal?      @map("away_points") @db.Decimal(7, 2)
   winnerTeamId String?       @map("winner_team_id") @db.Uuid
   status       MatchupStatus @default(scheduled)
+  /// Mata-mata: posição de cada lado na classificação da fase de liga
+  /// (menor = melhor campanha, que avança no empate). Nulo na fase de liga.
+  homeSeed     Int?          @map("home_seed") @db.SmallInt
+  awaySeed     Int?          @map("away_seed") @db.SmallInt
+  /// Mata-mata: posição na chave da fase (1..n). Os vencedores de 2k-1 e
+  /// 2k se enfrentam no slot k da fase seguinte.
+  bracketSlot  Int?          @map("bracket_slot") @db.SmallInt
   createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 

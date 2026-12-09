@@ -37,6 +37,7 @@ import {
   MatchupDetailDto,
   MatchupDto,
   matchupsQuerySchema,
+  PlayoffsDto,
   RoundProcessResultDto,
   RoundsTickResultDto,
   SaveLineupDto,
@@ -52,7 +53,7 @@ import { RoundsService } from './rounds.service.js';
 const uuid = new ParseUUIDPipe({ version: '4' });
 
 const REALTIME =
-  'Realtime: round_locked e round_closed no canal privado league:{league_id}; scores_updated (placar parcial ou final dos confrontos) no canal live:{league_id}. Só membros da liga escutam.';
+  'Realtime: round_locked, round_closed, playoffs_updated e league_finished no canal privado league:{league_id}; scores_updated (placar parcial ou final dos confrontos) no canal live:{league_id}. Só membros da liga escutam.';
 
 @ApiTags('lineup')
 @ApiBearerAuth()
@@ -165,6 +166,20 @@ export class CompetitionController {
     query: z.infer<typeof matchupsQuerySchema>,
   ): Promise<MatchupDto[]> {
     return this.competition.matchups(user, id, query.round);
+  }
+
+  @Get('playoffs')
+  @ApiOperation({
+    summary: 'Chave do mata-mata',
+    description:
+      'Top 4 (semi 1x4 e 2x3, depois final) ou top 8 com quartas (1x8, 4x5, 3x6, 2x7). Gerada no fechamento da última rodada da fase de liga; cada fase é a rodada seguinte à anterior. Empate: avança a melhor campanha (menor seed). Correção de scout antes da trava da fase seguinte refaz a chave. Na fase de mata-mata ninguém troca; times vivos dispensam e contratam; eliminados ficam congelados. Realtime: playoffs_updated e league_finished no canal league:{league_id}.',
+  })
+  @ApiOkResponse({ type: PlayoffsDto })
+  playoffs(
+    @CurrentUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+  ): Promise<PlayoffsDto> {
+    return this.competition.playoffs(user, id);
   }
 
   @Get('standings')

@@ -79,6 +79,12 @@ export function prismaErrorBody(
     case '40001':
     case '40P01':
       return conflict;
+    case '55000': // regra de fase da liga (mata-mata, eliminado, liga encerrada)
+      return {
+        statusCode: HttpStatus.CONFLICT,
+        code: 'PHASE_NOT_ALLOWED',
+        message: 'A fase da liga não permite essa mudança',
+      };
     case '23514':
     case '23502':
     case '22P02':
