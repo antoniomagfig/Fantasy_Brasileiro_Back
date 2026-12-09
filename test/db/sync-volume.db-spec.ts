@@ -25,6 +25,12 @@ describe('sincronização com volume real e banco remoto', () => {
   beforeAll(async () => {
     process.env.DATABASE_URL = testDatabaseUrl();
     delete process.env.SYNC_CRON;
+    // Relógios do draft e das rodadas desligados: as consultas deles caíam
+    // na contagem abaixo (o espião conta todo pg.Client do processo). No CI
+    // o arquivo pode rodar antes dos que zeram essas variáveis, e com o
+    // banco mais lento a medição dura mais voltas do relógio.
+    process.env.DRAFT_CLOCK_MS = '0';
+    process.env.ROUNDS_CLOCK_MS = '0';
     const { AppModule } = await import('../../src/app.module.js');
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(FOOTBALL_DATA_PROVIDER)
