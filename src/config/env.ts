@@ -40,6 +40,11 @@ export const envSchema = z.object({
    * 0 desliga, por exemplo numa instância que só serve leitura.
    */
   DRAFT_CLOCK_MS: z.coerce.number().int().min(0).default(1000),
+  /**
+   * Intervalo do relógio das rodadas (trava da escalação, fechamento e fim
+   * da janela de correção). 0 desliga.
+   */
+  ROUNDS_CLOCK_MS: z.coerce.number().int().min(0).default(30000),
   // Cron da sincronização com o provedor, ex.: "0 0 */6 * * *". Vazio = desligada.
   SYNC_CRON: z.string().min(1).optional(),
 });

@@ -763,6 +763,9 @@ model Matchup {
   homeTeam Team  @relation("MatchupHome", fields: [homeTeamId, leagueId], references: [id, leagueId], onDelete: Cascade)
   awayTeam Team? @relation("MatchupAway", fields: [awayTeamId, leagueId], references: [id, leagueId], onDelete: Cascade)
 
+  /// Cada time joga uma vez por rodada (como mandante ou visitante).
+  @@unique([roundId, homeTeamId])
+  @@unique([roundId, awayTeamId])
   @@index([leagueId, roundId])
   @@map("matchups")
 }
@@ -771,7 +774,10 @@ model Standing {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   leagueId      String   @map("league_id") @db.Uuid
   teamId        String   @unique @map("team_id") @db.Uuid
+  played        Int      @default(0) @db.SmallInt
   wins          Int      @default(0) @db.SmallInt
+  draws         Int      @default(0) @db.SmallInt
+  losses        Int      @default(0) @db.SmallInt
   tablePoints   Int      @default(0) @map("table_points") @db.SmallInt
   fantasyPoints Decimal  @default(0) @map("fantasy_points") @db.Decimal(8, 2)
   h2hRank       Int?     @map("h2h_rank") @db.SmallInt

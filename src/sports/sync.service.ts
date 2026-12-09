@@ -11,6 +11,7 @@ import {
   type FootballDataProvider,
 } from '../data/football-data-provider.js';
 import { ROUNDS_PER_SEASON } from '../data/round.pipe.js';
+import { RoundsService } from '../competition/rounds.service.js';
 import { PrismaService, type Tx } from '../database/prisma.service.js';
 import type { ProviderEntity, Season } from '../generated/prisma/client.js';
 import type {
@@ -53,6 +54,7 @@ export class SyncService {
     private readonly prisma: PrismaService,
     @Inject(FOOTBALL_DATA_PROVIDER)
     private readonly provider: FootballDataProvider,
+    private readonly rounds: RoundsService,
   ) {}
 
   /** Temporada, rodadas, clubes, jogadores e o calendário das 38 rodadas. */
@@ -185,8 +187,19 @@ export class SyncService {
     const written = await this.upsertRoundStats(season, round, stats, clubIds);
     const roundRow = await this.prisma.db.round.findUniqueOrThrow({
       where: { seasonId_number: { seasonId: season.id, number: round } },
-      select: { locksAt: true },
+      select: { id: true, locksAt: true },
     });
+    // Rodada travada ou fechada: recalcula pontos, confrontos e
+    // classificação com os scouts novos. Falha aqui não desfaz a
+    // importação; dá para repetir com /internal/rounds/:n/recompute.
+    let scoredLeagues = 0;
+    try {
+      scoredLeagues = (await this.rounds.processRoundById(roundRow.id)).leagues;
+    } catch (err) {
+      this.logger.error(
+        `Rodada ${round}: pontuação falhou: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     if (written.skipped > 0) {
       this.logger.warn(
         `Rodada ${round}: ${written.skipped} estatísticas sem jogador ou partida conhecidos (rode a sincronização do catálogo)`,
@@ -200,6 +213,7 @@ export class SyncService {
       scoutRows: written.scoutRows,
       skippedStats: written.skipped,
       locksAt: roundRow.locksAt?.toISOString() ?? null,
+      scoredLeagues,
     };
   }
 

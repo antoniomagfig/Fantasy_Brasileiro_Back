@@ -7,6 +7,7 @@ import { PrismaErrorFilter } from './common/prisma-error.filter.js';
 import { validateEnv } from './config/env.js';
 import { DataModule } from './data/data.module.js';
 import { ProviderErrorFilter } from './data/provider-error.filter.js';
+import { CompetitionModule } from './competition/competition.module.js';
 import { DraftModule } from './draft/draft.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { HealthController } from './health/health.controller.js';
@@ -28,6 +29,7 @@ import { UsersModule } from './users/users.module.js';
     UsersModule,
     LeaguesModule,
     DraftModule,
+    CompetitionModule,
     SportsModule,
   ],
   controllers: [HealthController],
