@@ -9,7 +9,7 @@ import {
   type League,
   type Team,
 } from '../generated/prisma/client.js';
-import { MIN_TEAMS } from '../leagues/league-rules.js';
+import { MIN_TEAMS, startRoundIfDraftNow } from '../leagues/league-rules.js';
 import { draftTurnPush } from '../notifications/push-messages.js';
 import { enqueuePush } from '../notifications/push-outbox.js';
 import { drawOrder, settleOrder } from './draft-order.js';
@@ -514,13 +514,8 @@ export class DraftService {
   }
 
   private async startLocked(tx: Tx, league: League): Promise<void> {
-    // Mantém a ordem sorteada antes; sorteia só se ninguém sorteou.
-    const before = await lockDraft(tx, league.id);
-    if (before?.orderDrawnAt) {
-      await settleOrder(tx, league.id);
-    } else {
-      await drawOrder(tx, league.id);
-    }
+    // A ordem já foi sorteada (startProblem exige); só fecha buracos.
+    await settleOrder(tx, league.id);
     const order = await orderedTeams(tx, league.id);
     const updatedLeague = await tx.league.update({
       where: { id: league.id },
@@ -1050,6 +1045,29 @@ async function startProblem(tx: Tx, league: League): Promise<ApiError | null> {
     return conflict(
       'PLAYOFF_FORMAT_NEEDS_8',
       'Quartas de final só com 8 times ou mais',
+    );
+  }
+  const [open] = await tx.$queryRaw<{ number: number | null }[]>`
+    select min(number)::int as number from public.rounds
+     where season_id = ${league.seasonId}::uuid and status = 'scheduled'
+       and (locks_at is null or locks_at > now())`;
+  const fits = startRoundIfDraftNow(
+    league.startRound,
+    open?.number ?? null,
+    teams,
+    league.playoffFormat,
+  );
+  if (fits === null) {
+    return conflict(
+      'ROUNDS_DONT_FIT',
+      'A liga não cabe mais nas rodadas que restam do Brasileirão: diminua o número de times ou use semifinal direto',
+    );
+  }
+  const draft = await tx.draft.findUnique({ where: { leagueId: league.id } });
+  if (!draft?.orderDrawnAt) {
+    return conflict(
+      'ORDER_NOT_DRAWN',
+      'Sorteie a ordem do draft antes de começar',
     );
   }
   return null;

@@ -154,6 +154,10 @@ describe('notificações push (banco)', () => {
         users.slice(1).map((u) => u.id),
         { size: 4 },
       );
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/order`)
+        .set(auth(0))
+        .expect(200);
       const started = await http
         .post(`/v1/leagues/${leagueId}/draft/start`)
         .set(auth(0))

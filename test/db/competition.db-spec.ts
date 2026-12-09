@@ -121,6 +121,10 @@ describe('escalação, pontuação e confrontos (banco)', () => {
       leagueId,
     ]);
     await http
+      .post(`/v1/leagues/${leagueId}/draft/order`)
+      .set(auth(0))
+      .expect(200);
+    await http
       .post(`/v1/leagues/${leagueId}/draft/start`)
       .set(auth(0))
       .expect(200);

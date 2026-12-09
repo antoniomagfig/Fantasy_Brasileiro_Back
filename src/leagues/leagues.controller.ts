@@ -121,7 +121,7 @@ export class LeaguesController {
   @ApiOperation({
     summary: 'Comissário muda a configuração',
     description:
-      'Nome, tamanho, rodada de início, mata-mata, tempo por escolha e limite de contratações. Só antes do draft.',
+      'Tamanho, rodada de início, mata-mata, tempo por escolha e tamanho do elenco: só antes do draft. O nome muda até a liga acabar (corpo só com name).',
   })
   @ApiBody({ type: UpdateLeagueDto })
   @ApiOkResponse({ type: LeagueDto })
@@ -130,7 +130,7 @@ export class LeaguesController {
   @ApiConflictResponse({
     type: ApiErrorDto,
     description:
-      'LEAGUE_NOT_IN_SETUP, SIZE_BELOW_TEAMS, ROUNDS_DONT_FIT, START_ROUND_PASSED ou NO_OPEN_ROUND',
+      'LEAGUE_NOT_IN_SETUP, LEAGUE_FINISHED, SIZE_BELOW_TEAMS, ROUNDS_DONT_FIT, START_ROUND_PASSED ou NO_OPEN_ROUND',
   })
   update(
     @CurrentUser() user: AuthUser,

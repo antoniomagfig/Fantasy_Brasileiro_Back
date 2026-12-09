@@ -127,6 +127,18 @@ export class LeaguesService {
   ): Promise<LeagueDto> {
     await this.prisma.transaction(async (tx) => {
       const league = await this.lockForCommissioner(tx, user, leagueId);
+      const onlyName = Object.keys(input).every((k) => k === 'name');
+      if (onlyName && league.status !== 'setup') {
+        // O nome não mexe em regra nenhuma: muda até a liga acabar.
+        if (league.status === 'finished') {
+          throw ApiError.conflict('LEAGUE_FINISHED', 'A liga já terminou');
+        }
+        await tx.league.update({
+          where: { id: leagueId },
+          data: { name: input.name },
+        });
+        return;
+      }
       assertSetup(league);
       const settings: LeagueSettings = {
         size: input.size ?? league.size,

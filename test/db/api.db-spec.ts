@@ -730,13 +730,30 @@ describe('API com banco (Cartola simulado)', () => {
       );
     });
 
-    it('configuração travada depois do draft', () =>
-      http
+    it('configuração travada depois do draft; o nome ainda muda', async () => {
+      await http
         .patch(`/v1/leagues/${leagueId}`)
         .set(as('ana'))
         .send({ pickSeconds: 20 })
         .expect(409)
-        .expect((r) => expect(r.body.code).toBe('LEAGUE_NOT_IN_SETUP')));
+        .expect((r) => expect(r.body.code).toBe('LEAGUE_NOT_IN_SETUP'));
+      await http
+        .patch(`/v1/leagues/${leagueId}`)
+        .set(as('ana'))
+        .send({ name: 'Liga Renomeada', pickSeconds: 20 })
+        .expect(409);
+      await http
+        .patch(`/v1/leagues/${leagueId}`)
+        .set(as('bia'))
+        .send({ name: 'Liga da Bia' })
+        .expect(404);
+      await http
+        .patch(`/v1/leagues/${leagueId}`)
+        .set(as('ana'))
+        .send({ name: 'Liga Renomeada' })
+        .expect(200)
+        .expect((r) => expect(r.body.name).toBe('Liga Renomeada'));
+    });
 
     it('id que não é uuid: 400', () =>
       http.get('/v1/leagues/abc').set(as('ana')).expect(400));

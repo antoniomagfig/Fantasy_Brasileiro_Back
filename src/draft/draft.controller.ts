@@ -127,14 +127,14 @@ export class DraftController {
   @ApiOperation({
     summary: 'Comissário começa o draft (o único jeito de começar)',
     description:
-      'Usa a ordem já sorteada (ou sorteia agora, se ninguém sorteou), em snake; fecha a liga para novos times, ajusta o tamanho ao número real de times e abre a primeira vez. Cada time faz rosterSize escolhas (tamanho do elenco da liga, 15 a 18).',
+      'Exige a ordem já sorteada (POST .../draft/order ou marcar a data; senão 409 ORDER_NOT_DRAWN), pelo menos 4 times (8 com quartas) e que a liga ainda caiba nas rodadas que restam (senão 409 ROUNDS_DONT_FIT). Usa a ordem em snake; fecha a liga para novos times, ajusta o tamanho ao número real de times e abre a primeira vez. Cada time faz rosterSize escolhas (tamanho do elenco da liga, 15 a 18).',
   })
   @ApiOkResponse({ type: DraftStateDto })
   @ApiForbiddenResponse({ type: ApiErrorDto })
   @ApiConflictResponse({
     type: ApiErrorDto,
     description:
-      'DRAFT_ALREADY_STARTED, NOT_ENOUGH_TEAMS ou PLAYOFF_FORMAT_NEEDS_8',
+      'DRAFT_ALREADY_STARTED, NOT_ENOUGH_TEAMS, PLAYOFF_FORMAT_NEEDS_8, ORDER_NOT_DRAWN ou ROUNDS_DONT_FIT',
   })
   start(
     @CurrentUser() user: AuthUser,
