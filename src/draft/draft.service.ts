@@ -10,6 +10,8 @@ import {
   type Team,
 } from '../generated/prisma/client.js';
 import { MIN_TEAMS } from '../leagues/league-rules.js';
+import { draftTurnPush } from '../notifications/push-messages.js';
+import { enqueuePush } from '../notifications/push-outbox.js';
 import { drawOrder, settleOrder } from './draft-order.js';
 import {
   allowedPositions,
@@ -203,6 +205,7 @@ export class DraftService {
       });
       await setDeadline(tx, ctx.draft.id, ms);
       await this.emit(tx, ctx, 'draft_resumed', {});
+      await this.notifyTurn(tx, ctx, team, ctx.draft.currentPickNo, ms);
       return readState(tx, ctx.league);
     });
   }
@@ -535,13 +538,11 @@ export class DraftService {
       update public.drafts
          set started_at = now(), order_drawn_at = coalesce(order_drawn_at, now())
        where id = ${draft.id}::uuid`;
-    await setDeadline(tx, draft.id, turnMs(updatedLeague, order[0]!));
-    await this.emit(
-      tx,
-      { league: updatedLeague, draft, teams: order },
-      'draft_started',
-      { order: orderDto(order) },
-    );
+    const firstMs = turnMs(updatedLeague, order[0]!);
+    await setDeadline(tx, draft.id, firstMs);
+    const startCtx = { league: updatedLeague, draft, teams: order };
+    await this.emit(tx, startCtx, 'draft_started', { order: orderDto(order) });
+    await this.notifyTurn(tx, startCtx, order[0]!, 1, firstMs);
   }
 
   private async pauseLocked(
@@ -678,8 +679,14 @@ export class DraftService {
         where: { id: draft.id },
         data: { currentPickNo: pickNo + 1 },
       });
-      await setDeadline(tx, draft.id, turnMs(ctx.league, next));
+      const nextMs = turnMs(ctx.league, next);
+      await setDeadline(tx, draft.id, nextMs);
       await this.emit(tx, ctx, 'pick_made', { pick: pickPayload });
+      // Na virada da cobra o mesmo time escolhe de novo: quem acabou de
+      // escolher já está na sala e não precisa de aviso.
+      if (!(madeBy === 'user' && next.id === team.id)) {
+        await this.notifyTurn(tx, ctx, next, pickNo + 1, nextMs);
+      }
     }
     return pick.id;
   }
@@ -772,6 +779,32 @@ export class DraftService {
       ctx.teams.map((t) => t.id),
     );
     await this.emit(tx, ctx, 'draft_finished', {});
+  }
+
+  /**
+   * Push "sua vez" para o dono do time na vez. Time automático ou sem dono
+   * não recebe (a escolha sai sozinha). Expira junto com o prazo da vez.
+   */
+  private async notifyTurn(
+    tx: Tx,
+    ctx: Ctx,
+    team: Team,
+    pickNo: number,
+    ms: number,
+  ): Promise<void> {
+    if (isAutoTeam(team)) return;
+    await enqueuePush(
+      tx,
+      [team.ownerId],
+      draftTurnPush({
+        leagueId: ctx.league.id,
+        leagueName: ctx.league.name,
+        pickNo,
+        totalPicks: ctx.draft.totalPicks,
+        pickSeconds: Math.round(ms / 1000),
+      }),
+      new Date(Date.now() + ms),
+    );
   }
 
   /**
