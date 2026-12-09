@@ -107,13 +107,13 @@ export class DraftController {
   @ApiOperation({
     summary: 'Comissário sorteia a ordem do draft antes do início',
     description:
-      'Sorteia (ou re-sorteia) a ordem de todos os times. Só antes de o draft começar; depois ela não muda. A ordem aparece em order e orderDrawnAt do estado do draft, em teams[].draftSlot da liga e no evento draft_order_drawn. Time que entrar depois vai para o fim da ordem; time que sair fecha o buraco. Com a ordem sorteada, cada um pode montar a fila de favoritos (PUT /v1/teams/{id}/draft-queue) sabendo quando escolhe.',
+      'Sorteia a ordem de todos os times, uma vez só (de novo dá 409 ORDER_ALREADY_DRAWN). Só antes de o draft começar. A ordem aparece em order e orderDrawnAt do estado do draft, em teams[].draftSlot da liga e no evento draft_order_drawn. Time que entrar depois vai para o fim da ordem; time que sair fecha o buraco. Com a ordem sorteada, cada um pode montar a fila de favoritos (PUT /v1/teams/{id}/draft-queue) sabendo quando escolhe.',
   })
   @ApiOkResponse({ type: DraftStateDto })
   @ApiForbiddenResponse({ type: ApiErrorDto })
   @ApiConflictResponse({
     type: ApiErrorDto,
-    description: 'DRAFT_ALREADY_STARTED',
+    description: 'DRAFT_ALREADY_STARTED, ORDER_ALREADY_DRAWN',
   })
   drawOrder(
     @CurrentUser() user: AuthUser,
@@ -127,14 +127,14 @@ export class DraftController {
   @ApiOperation({
     summary: 'Comissário começa o draft (o único jeito de começar)',
     description:
-      'Usa a ordem já sorteada (ou sorteia agora, se ninguém sorteou), em snake; fecha a liga para novos times, ajusta o tamanho ao número real de times e abre a primeira vez. Cada time faz rosterSize escolhas (tamanho do elenco da liga, 15 a 18).',
+      'Exige a ordem já sorteada (POST .../draft/order ou marcar a data; senão 409 ORDER_NOT_DRAWN), pelo menos 4 times (8 com quartas) e que a liga ainda caiba nas rodadas que restam (senão 409 ROUNDS_DONT_FIT). Usa a ordem em snake; fecha a liga para novos times, ajusta o tamanho ao número real de times e abre a primeira vez. Cada time faz rosterSize escolhas (tamanho do elenco da liga, 15 a 18).',
   })
   @ApiOkResponse({ type: DraftStateDto })
   @ApiForbiddenResponse({ type: ApiErrorDto })
   @ApiConflictResponse({
     type: ApiErrorDto,
     description:
-      'DRAFT_ALREADY_STARTED, NOT_ENOUGH_TEAMS ou PLAYOFF_FORMAT_NEEDS_8',
+      'DRAFT_ALREADY_STARTED, NOT_ENOUGH_TEAMS, PLAYOFF_FORMAT_NEEDS_8, ORDER_NOT_DRAWN ou ROUNDS_DONT_FIT',
   })
   start(
     @CurrentUser() user: AuthUser,

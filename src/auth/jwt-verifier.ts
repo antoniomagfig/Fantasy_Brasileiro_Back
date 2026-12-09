@@ -68,12 +68,22 @@ export class JwtVerifier {
       throw unauthorized(describe(err));
     }
     if (!payload.sub) throw unauthorized('Token sem sub');
+    const meta =
+      payload.user_metadata && typeof payload.user_metadata === 'object'
+        ? (payload.user_metadata as Record<string, unknown>)
+        : {};
     return {
       id: payload.sub,
       email: typeof payload.email === 'string' ? payload.email : null,
       role: typeof payload.role === 'string' ? payload.role : AUDIENCE,
+      signupName: metaString(meta.display_name) ?? metaString(meta.name),
+      signupTeamName: metaString(meta.team_name),
     };
   }
+}
+
+function metaString(v: unknown): string | null {
+  return typeof v === 'string' && v.trim() ? v.trim() : null;
 }
 
 function unauthorized(message: string): ApiError {

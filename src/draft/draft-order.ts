@@ -7,7 +7,7 @@ import { shuffle } from './draft-rules.js';
  * o draft começar. Depois do início ela não muda.
  */
 
-/** Sorteia (ou re-sorteia) a ordem de todos os times da liga. */
+/** Sorteia a ordem de todos os times da liga (uma vez, antes do início). */
 export async function drawOrder(tx: Tx, leagueId: string): Promise<void> {
   const teams = await tx.team.findMany({
     where: { leagueId },

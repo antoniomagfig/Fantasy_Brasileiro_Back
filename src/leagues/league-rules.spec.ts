@@ -4,6 +4,7 @@ import {
   generateInviteCode,
   isValidScoutPoints,
   latestStartRound,
+  startRoundIfDraftNow,
   leagueEndRound,
   leagueTotalRounds,
   normalizeInviteCode,
@@ -103,5 +104,20 @@ describe('isValidScoutPoints', () => {
     [Number.NaN, false],
   ])('%d → %s', (points, ok) => {
     expect(isValidScoutPoints(points)).toBe(ok);
+  });
+});
+
+describe('startRoundIfDraftNow', () => {
+  it('mantém a rodada marcada se ela ainda está aberta', () => {
+    expect(startRoundIfDraftNow(10, 5, 10, 'semi')).toBe(10);
+  });
+  it('anda para a primeira aberta se a marcada já travou', () => {
+    expect(startRoundIfDraftNow(10, 12, 10, 'semi')).toBe(12);
+  });
+  it('null quando não cabe mais ou não há rodada aberta', () => {
+    // 10 times com semifinal: 9 + 2 = 11 rodadas, última largada na 28.
+    expect(startRoundIfDraftNow(10, 28, 10, 'semi')).toBe(28);
+    expect(startRoundIfDraftNow(10, 29, 10, 'semi')).toBeNull();
+    expect(startRoundIfDraftNow(10, null, 10, 'semi')).toBeNull();
   });
 });

@@ -50,7 +50,7 @@ describe('push-messages', () => {
       'Os Boleiros oferece Hulk por Arrascaeta e Pedro (Liga).',
     );
     expect(r.data).toEqual({
-      url: '/free-agency?liga=L1&aba=trocas',
+      url: '/liga/L1?aba=mercado&mercado=trocas',
       leagueId: 'L1',
       tradeId: 'T1',
     });
@@ -102,6 +102,6 @@ describe('push-messages', () => {
     expect(many.body).toBe(
       'Confira a escalação nas suas 2 ligas antes da trava.',
     );
-    expect(many.data).toEqual({ url: '/meu-time', round: 12 });
+    expect(many.data).toEqual({ url: '/', round: 12 });
   });
 });

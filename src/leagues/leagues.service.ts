@@ -73,7 +73,7 @@ export class LeaguesService {
 
   /** Cria a liga; quem cria vira comissário e ganha o primeiro time. */
   async create(user: AuthUser, input: CreateLeagueInput): Promise<LeagueDto> {
-    await this.users.ensureProfile(user);
+    const teamName = await this.users.teamNameFor(user, input.teamName);
     const leagueId = await this.prisma.transaction(async (tx) => {
       const season = await tx.season.findFirst({ where: { isCurrent: true } });
       if (!season) {
@@ -109,7 +109,7 @@ export class LeaguesService {
         }),
       );
       await tx.team.create({
-        data: { leagueId: league.id, ownerId: user.id, name: input.teamName },
+        data: { leagueId: league.id, ownerId: user.id, name: teamName },
       });
       // A tabela padrão vira a tabela da liga; o comissário muda antes do draft.
       await tx.$executeRaw`
@@ -127,6 +127,18 @@ export class LeaguesService {
   ): Promise<LeagueDto> {
     await this.prisma.transaction(async (tx) => {
       const league = await this.lockForCommissioner(tx, user, leagueId);
+      const onlyName = Object.keys(input).every((k) => k === 'name');
+      if (onlyName && league.status !== 'setup') {
+        // O nome não mexe em regra nenhuma: muda até a liga acabar.
+        if (league.status === 'finished') {
+          throw ApiError.conflict('LEAGUE_FINISHED', 'A liga já terminou');
+        }
+        await tx.league.update({
+          where: { id: leagueId },
+          data: { name: input.name },
+        });
+        return;
+      }
       assertSetup(league);
       const settings: LeagueSettings = {
         size: input.size ?? league.size,
@@ -293,14 +305,14 @@ export class LeaguesService {
 
   /** Entra pelo convite da liga ou assume um time pelo código de repasse. */
   async join(user: AuthUser, input: JoinLeagueInput): Promise<JoinResultDto> {
-    await this.users.ensureProfile(user);
+    const teamName = await this.users.teamNameFor(user, input.teamName);
     const code = normalizeInviteCode(input.inviteCode);
     return this.prisma.transaction(async (tx) => {
       const byInvite = await tx.league.findUnique({
         where: { inviteCode: code },
         select: { id: true },
       });
-      if (byInvite) return this.joinByInvite(tx, user, byInvite.id, input);
+      if (byInvite) return this.joinByInvite(tx, user, byInvite.id, teamName);
 
       const team = await tx.team.findUnique({
         where: { handoverCode: code },
@@ -358,7 +370,7 @@ export class LeaguesService {
     tx: Tx,
     user: AuthUser,
     leagueId: string,
-    input: JoinLeagueInput,
+    teamName: string,
   ): Promise<JoinResultDto> {
     const league = await lockLeague(tx, leagueId);
     if (!league) throw ApiError.notFound('Liga não encontrada');
@@ -374,7 +386,7 @@ export class LeaguesService {
       throw ApiError.conflict('LEAGUE_FULL', 'A liga já tem todos os times');
     }
     const team = await tx.team.create({
-      data: { leagueId, ownerId: user.id, name: input.teamName },
+      data: { leagueId, ownerId: user.id, name: teamName },
     });
     // Ordem já sorteada: quem chega vai para o fim.
     await settleOrder(tx, leagueId);

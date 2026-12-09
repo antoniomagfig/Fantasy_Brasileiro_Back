@@ -154,6 +154,10 @@ describe('notificações push (banco)', () => {
         users.slice(1).map((u) => u.id),
         { size: 4 },
       );
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/order`)
+        .set(auth(0))
+        .expect(200);
       const started = await http
         .post(`/v1/leagues/${leagueId}/draft/start`)
         .set(auth(0))
@@ -283,7 +287,7 @@ describe('notificações push (banco)', () => {
         kind: 'trade_received',
         title: 'Proposta de troca',
         data: {
-          url: `/free-agency?liga=${leagueId}&aba=trocas`,
+          url: `/liga/${leagueId}?aba=mercado&mercado=trocas`,
           tradeId: res.body.id,
         },
       });

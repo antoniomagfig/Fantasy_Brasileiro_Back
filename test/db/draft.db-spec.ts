@@ -131,8 +131,18 @@ describe('draft ao vivo (banco)', () => {
     (await http.get(`/v1/leagues/${leagueId}/draft`).set(auth(as)).expect(200))
       .body as State;
 
-  const start = (leagueId: string) =>
+  /** Começa sem sortear antes (para testar a recusa). */
+  const startOnly = (leagueId: string) =>
     http.post(`/v1/leagues/${leagueId}/draft/start`).set(auth(0));
+
+  /**
+   * Sorteia a ordem (se ainda não foi sorteada; 409 é ignorado) e devolve
+   * o início pronto para os .expect(): (await ordered(id)).start().
+   */
+  const ordered = async (leagueId: string) => {
+    await http.post(`/v1/leagues/${leagueId}/draft/order`).set(auth(0));
+    return { start: () => startOnly(leagueId) };
+  };
 
   /** Índice do usuário dono do time na vez. */
   const ownerOnClock = (s: State) => {
@@ -217,14 +227,53 @@ describe('draft ao vivo (banco)', () => {
 
     it('com menos de 4 times não começa', async () => {
       const { leagueId } = await league(3);
-      await start(leagueId)
+      await (
+        await ordered(leagueId)
+      )
+        .start()
         .expect(409)
         .expect((r) => expect(r.body.code).toBe('NOT_ENOUGH_TEAMS'));
     });
 
-    it('começar sorteia a ordem, fecha a liga e abre a primeira vez', async () => {
+    it('sem a ordem sorteada não começa', async () => {
+      const { leagueId } = await league(4);
+      await startOnly(leagueId)
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('ORDER_NOT_DRAWN'));
+      expect((await state(leagueId)).status).toBe('not_scheduled');
+    });
+
+    it('não começa se a liga não cabe mais nas rodadas que restam', async () => {
+      const { leagueId } = await league(4);
+      // 4 times com semifinal = 5 rodadas: última largada na 34.
+      const { rows } = await db.query(
+        'select season_id from leagues where id = $1',
+        [leagueId],
+      );
+      await db.query(
+        `update rounds set status = 'closed'
+          where season_id = $1 and number <= 34`,
+        [rows[0].season_id],
+      );
+      try {
+        await (
+          await ordered(leagueId)
+        )
+          .start()
+          .expect(409)
+          .expect((r) => expect(r.body.code).toBe('ROUNDS_DONT_FIT'));
+      } finally {
+        await db.query(
+          `update rounds set status = 'scheduled'
+            where season_id = $1 and number <= 34`,
+          [rows[0].season_id],
+        );
+      }
+    });
+
+    it('começar usa a ordem sorteada, fecha a liga e abre a primeira vez', async () => {
       const { leagueId, teamIds } = await league(6, { pickSeconds: 30 });
-      const res = await start(leagueId).expect(200);
+      const res = await (await ordered(leagueId)).start().expect(200);
       const s = res.body as State;
       expect(s.status).toBe('live');
       expect(s.totalPicks).toBe(6 * 18);
@@ -243,7 +292,10 @@ describe('draft ao vivo (banco)', () => {
         [leagueId],
       );
       expect(rows[0]).toEqual({ status: 'drafting', size: 6 });
-      await start(leagueId)
+      await (
+        await ordered(leagueId)
+      )
+        .start()
         .expect(409)
         .expect((r) => expect(r.body.code).toBe('DRAFT_ALREADY_STARTED'));
       // Ninguém entra com o draft andando.
@@ -257,11 +309,14 @@ describe('draft ao vivo (banco)', () => {
         .send({ inviteCode: inv[0].invite_code, teamName: 'Atrasado' })
         .expect(409);
       const events = await messages(leagueId);
-      expect(events.map((e) => e.event)).toEqual(['draft_started']);
-      expect(events[0]!.payload).toMatchObject({
+      expect(events.map((e) => e.event)).toEqual([
+        'draft_order_drawn',
+        'draft_started',
+      ]);
+      expect(events[1]!.payload).toMatchObject({
         leagueId,
         status: 'live',
-        version: 1,
+        version: 2,
         currentPick: { pickNo: 1 },
       });
     });
@@ -291,7 +346,8 @@ describe('draft ao vivo (banco)', () => {
         .post(`/v1/leagues/${leagueId}/draft/start`)
         .set(auth(1))
         .expect(403);
-      const live = (await start(leagueId).expect(200)).body as State & {
+      const live = (await (await ordered(leagueId)).start().expect(200))
+        .body as State & {
         waitingForCommissioner: boolean;
       };
       expect(live.status).toBe('live');
@@ -305,7 +361,7 @@ describe('draft ao vivo (banco)', () => {
 
     beforeAll(async () => {
       ({ leagueId } = await league(4));
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       s = await state(leagueId);
     });
 
@@ -410,7 +466,7 @@ describe('draft ao vivo (banco)', () => {
       // Dá ao time da vez 17 jogadores sem goleiro direto no banco,
       // simulando as escolhas anteriores: a 18ª tem de ser goleiro.
       const { leagueId: lid } = await league(4);
-      await start(lid).expect(200);
+      await (await ordered(lid)).start().expect(200);
       let st = await state(lid);
       const team = st.currentPick!.teamId;
       const { rows: draft } = await db.query(
@@ -457,7 +513,7 @@ describe('draft ao vivo (banco)', () => {
   describe('concorrência', () => {
     it('vários pedidos para a mesma vez: só um grava', async () => {
       const { leagueId } = await league(4);
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       const s = await state(leagueId);
       const owner = ownerOnClock(s);
       const players: string[] = [];
@@ -487,7 +543,7 @@ describe('draft ao vivo (banco)', () => {
     it('escolha no último segundo contra a automática: uma só vence', async () => {
       for (let round = 0; round < 6; round++) {
         const { leagueId } = await league(4);
-        await start(leagueId).expect(200);
+        await (await ordered(leagueId)).start().expect(200);
         const s = await state(leagueId);
         // Vencido bem na fronteira da tolerância: os dois lados disputam.
         await db.query(
@@ -523,7 +579,7 @@ describe('draft ao vivo (banco)', () => {
         const leagues = [];
         for (let i = 0; i < 3; i++) {
           const { leagueId } = await league(4);
-          await start(leagueId).expect(200);
+          await (await ordered(leagueId)).start().expect(200);
           await expire(leagueId);
           leagues.push(leagueId);
         }
@@ -563,7 +619,7 @@ describe('draft ao vivo (banco)', () => {
         .get(`/v1/teams/${teamIds[1]}/draft-queue`)
         .set(auth(0))
         .expect(403);
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       await expire(leagueId);
       await clock.tick();
       let s = await state(leagueId);
@@ -591,7 +647,7 @@ describe('draft ao vivo (banco)', () => {
 
     it('2 automáticas seguidas ligam o modo automático; escolher desliga', async () => {
       const { leagueId } = await league(4);
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       let s = await state(leagueId);
       const team = s.order[0]!.teamId;
       const owner = users.findIndex((u) => u.id === s.order[0]!.ownerId);
@@ -629,7 +685,7 @@ describe('draft ao vivo (banco)', () => {
 
     it('ligar o modo automático na própria vez escolhe em ~1 s', async () => {
       const { leagueId } = await league(4, { pickSeconds: 60 });
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       const s = await state(leagueId);
       await http
         .patch(`/v1/teams/${s.currentPick!.teamId}/auto-draft`)
@@ -650,7 +706,7 @@ describe('draft ao vivo (banco)', () => {
   describe('pausa, retomada e reinício', () => {
     it('pausa guarda o tempo; retomada devolve (mínimo 5 s)', async () => {
       const { leagueId } = await league(4, { pickSeconds: 30 });
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       await http
         .post(`/v1/leagues/${leagueId}/draft/pause`)
         .set(auth(1))
@@ -694,6 +750,7 @@ describe('draft ao vivo (banco)', () => {
         .expect(409)
         .expect((r) => expect(r.body.code).toBe('DRAFT_NOT_PAUSED'));
       expect((await messages(leagueId)).map((m) => m.event)).toEqual([
+        'draft_order_drawn',
         'draft_started',
         'draft_paused',
         'draft_resumed',
@@ -702,7 +759,7 @@ describe('draft ao vivo (banco)', () => {
 
     it('o relógio retoma depois de reiniciar o processo', async () => {
       const { leagueId } = await league(4);
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       // O processo "cai": a instância é fechada com a vez em aberto, e o
       // prazo vence enquanto ninguém está rodando.
       await expire(leagueId);
@@ -808,7 +865,7 @@ describe('draft ao vivo (banco)', () => {
 
     it('10 times, escolhas do usuário misturadas com tempo esgotado', async () => {
       const { leagueId } = await league(10, { pickSeconds: 15 });
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       let s = await state(leagueId);
       let userPicks = 0;
       while (s.status === 'live') {
@@ -856,7 +913,7 @@ describe('draft ao vivo (banco)', () => {
           .send({ enabled: true })
           .expect(200);
       }
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       for (let i = 0; i < 12 * 18; i++) {
         await expire(leagueId);
         expect(await clock.tick()).toBeGreaterThan(0);
@@ -885,7 +942,8 @@ describe('draft ao vivo (banco)', () => {
           .send({ enabled: true })
           .expect(200);
       }
-      const started = (await start(leagueId).expect(200)).body as State & {
+      const started = (await (await ordered(leagueId)).start().expect(200))
+        .body as State & {
         rosterSize: number;
       };
       expect(started.rosterSize).toBe(15);
@@ -959,6 +1017,12 @@ describe('draft ao vivo (banco)', () => {
       expect(ev.map((e) => e.event)).toEqual(['draft_order_drawn']);
       expect(ev[0]!.payload.order).toHaveLength(5);
 
+      // Sorteada uma vez, não sorteia de novo.
+      await drawOrder(leagueId)
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('ORDER_ALREADY_DRAWN'));
+      expect((await state(leagueId)).order).toEqual(drawn.order);
+
       // Marcar a data depois do sorteio não sorteia de novo.
       await http
         .put(`/v1/leagues/${leagueId}/draft`)
@@ -967,7 +1031,8 @@ describe('draft ao vivo (banco)', () => {
         .expect(200);
       expect((await state(leagueId)).order).toEqual(drawn.order);
 
-      const live = (await start(leagueId).expect(200)).body as State;
+      const live = (await (await ordered(leagueId)).start().expect(200))
+        .body as State;
       expect(live.order.map((o) => o.teamId)).toEqual(
         drawn.order.map((o) => o.teamId),
       );
@@ -1061,7 +1126,7 @@ describe('draft ao vivo (banco)', () => {
         );
 
       // O comissário começa mesmo sem ninguém pronto.
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       await http
         .put(`/v1/teams/${teamIds[1]}/draft-ready`)
         .set(auth(1))
@@ -1089,7 +1154,7 @@ describe('draft ao vivo (banco)', () => {
   describe('jogadores disponíveis na liga', () => {
     it('availableInLeague tira os escolhidos; a paginação alcança todos', async () => {
       const { leagueId } = await league(4);
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       for (let i = 0; i < 3; i++) {
         await expire(leagueId);
         await clock.tick();
@@ -1158,7 +1223,7 @@ describe('draft ao vivo (banco)', () => {
   describe('Realtime', () => {
     it('membro escuta draft:{liga}; quem é de fora não', async () => {
       const { leagueId } = await league(4);
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       const topic = `draft:${leagueId}`;
       const read = (userId: string) =>
         asUser(
@@ -1179,7 +1244,7 @@ describe('draft ao vivo (banco)', () => {
 
     it('evento só sai se a transação confirmar', async () => {
       const { leagueId } = await league(4);
-      await start(leagueId).expect(200);
+      await (await ordered(leagueId)).start().expect(200);
       const before = (await messages(leagueId)).length;
       const s = await state(leagueId);
       // Escolha recusada (jogador inexistente) não publica nada.

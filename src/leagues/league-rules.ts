@@ -104,6 +104,22 @@ export function defaultStartRound(
     : null;
 }
 
+/**
+ * Rodada em que a fase de liga começa se o draft começar agora: a marcada,
+ * ou a primeira ainda aberta se a marcada já travou. Null = a liga não cabe
+ * mais nas 38 rodadas com esse número de times (o draft não pode começar).
+ */
+export function startRoundIfDraftNow(
+  startRound: number,
+  firstOpenRound: number | null,
+  teams: number,
+  format: PlayoffFormat,
+): number | null {
+  if (firstOpenRound === null) return null;
+  const start = Math.max(startRound, firstOpenRound);
+  return start <= latestStartRound(teams, format) ? start : null;
+}
+
 /** Sem 0/O e 1/I, para ditar o código sem confusão. */
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const INVITE_CODE_LENGTH = 8;

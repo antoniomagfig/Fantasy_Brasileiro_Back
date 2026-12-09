@@ -30,7 +30,7 @@ const settingsFields = {
 
 export const createLeagueSchema = z.strictObject({
   name: leagueName,
-  teamName,
+  teamName: teamName.optional(),
   size: settingsFields.size.default(DEFAULT_TEAMS),
   startRound: settingsFields.startRound.optional(),
   playoffFormat: settingsFields.playoffFormat.default('semi'),
@@ -71,7 +71,7 @@ export type UpdateScoringInput = z.infer<typeof updateScoringSchema>;
 
 export const joinLeagueSchema = z.strictObject({
   inviteCode: z.string().trim().min(6).max(20),
-  teamName,
+  teamName: teamName.optional(),
 });
 export type JoinLeagueInput = z.infer<typeof joinLeagueSchema>;
 
@@ -81,13 +81,14 @@ export class CreateLeagueDto {
   @ApiProperty({ minLength: 3, maxLength: 40, example: 'Liga dos Amigos' })
   name: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     minLength: 1,
     maxLength: 30,
     example: 'Os Boleiros',
-    description: 'Nome do time do comissário',
+    description:
+      'Nome do time do comissário. Sem ele, vale o nome do time padrão do perfil',
   })
-  teamName: string;
+  teamName?: string;
 
   @ApiPropertyOptional({
     minimum: MIN_TEAMS,
@@ -173,13 +174,14 @@ export class JoinLeagueDto {
   })
   inviteCode: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     minLength: 1,
     maxLength: 30,
     example: 'Furacão do Bairro',
-    description: 'Ignorado quando o código é de repasse (o time já tem nome)',
+    description:
+      'Sem ele, vale o nome do time padrão do perfil. Ignorado quando o código é de repasse (o time já tem nome)',
   })
-  teamName: string;
+  teamName?: string;
 }
 
 export class UpdateTeamDto {

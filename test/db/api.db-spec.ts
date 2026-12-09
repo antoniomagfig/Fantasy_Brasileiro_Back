@@ -130,6 +130,45 @@ describe('API com banco (Cartola simulado)', () => {
         );
     });
 
+    it('cadastro guarda o nome do time padrão; PATCH muda e apaga', async () => {
+      const { rows } = await db.query<{ id: string }>(
+        `insert into auth.users (id, email, raw_user_meta_data)
+         values (gen_random_uuid(), 'fabi@example.com',
+                 '{"display_name": "Fabi", "team_name": "  Fabi FC  "}')
+         returning id`,
+      );
+      const fabi = { Authorization: `Bearer ${await token(rows[0]!.id)}` };
+      await http
+        .get('/v1/me')
+        .set(fabi)
+        .expect(200)
+        .expect((r) =>
+          expect(r.body.profile).toMatchObject({
+            displayName: 'Fabi',
+            defaultTeamName: 'Fabi FC',
+          }),
+        );
+      await http
+        .patch('/v1/me')
+        .set(fabi)
+        .send({ defaultTeamName: 'x'.repeat(31) })
+        .expect(400);
+      await http
+        .patch('/v1/me')
+        .set(fabi)
+        .send({ defaultTeamName: 'Fabi Futebol Clube' })
+        .expect(200)
+        .expect((r) =>
+          expect(r.body.defaultTeamName).toBe('Fabi Futebol Clube'),
+        );
+      await http
+        .patch('/v1/me')
+        .set(fabi)
+        .send({ defaultTeamName: null })
+        .expect(200)
+        .expect((r) => expect(r.body.defaultTeamName).toBeNull());
+    });
+
     it('token de push: registra, troca de dono e remove', async () => {
       const t = 'ExponentPushToken[abc123]';
       await http
@@ -311,6 +350,44 @@ describe('API com banco (Cartola simulado)', () => {
         .expect(200)
         .expect((r) => expect(r.body).toHaveLength(7));
     });
+
+    it('Brasileirão: classificação, jogos da rodada e quem mais pontuou', async () => {
+      const table = await http
+        .get('/v1/brasileirao/standings')
+        .set(as('ana'))
+        .expect(200);
+      expect(table.body.year).toBe(2026);
+      expect(table.body.table).toHaveLength(3);
+      expect(
+        table.body.table.map((r: { position: number }) => r.position),
+      ).toEqual([1, 2, 3]);
+      const round = await http
+        .get('/v1/brasileirao/round?number=38&top=3')
+        .set(as('ana'))
+        .expect(200);
+      expect(round.body).toMatchObject({ number: 38, lastRound: 38 });
+      expect(round.body.matches).toHaveLength(1);
+      expect(round.body.topPlayers.length).toBeGreaterThan(0);
+      expect(round.body.topPlayers.length).toBeLessThanOrEqual(3);
+      const points = round.body.topPlayers.map(
+        (p: { points: number }) => p.points,
+      );
+      expect(points).toEqual([...points].sort((a, b) => b - a));
+      expect(round.body.topPlayers[0].scouts[0]).toMatchObject({
+        shortCode: expect.any(String),
+        qty: expect.any(Number),
+      });
+      // Sem número: última rodada começada (aqui, nenhuma: a 1).
+      await http
+        .get('/v1/brasileirao/round')
+        .set(as('ana'))
+        .expect(200)
+        .expect((r) => expect(r.body.number).toBe(1));
+      await http
+        .get('/v1/brasileirao/round?number=39')
+        .set(as('ana'))
+        .expect(400);
+    });
   });
 
   describe('ligas', () => {
@@ -416,11 +493,16 @@ describe('API com banco (Cartola simulado)', () => {
         .set(as('caio'))
         .send({ inviteCode, teamName: 'Caio' })
         .expect(200);
-      await http
+      // Sem teamName: nome do time padrão do perfil, ou "Time de <nome>".
+      const duda = await http
         .post('/v1/leagues/join')
         .set(as('duda'))
-        .send({ inviteCode, teamName: 'Duda' })
+        .send({ inviteCode })
         .expect(200);
+      const { rows } = await db.query('select name from teams where id = $1', [
+        duda.body.teamId,
+      ]);
+      expect(rows[0].name).toBe('Time de duda');
       await http
         .post('/v1/leagues/join')
         .set(as('edu'))
@@ -648,13 +730,30 @@ describe('API com banco (Cartola simulado)', () => {
       );
     });
 
-    it('configuração travada depois do draft', () =>
-      http
+    it('configuração travada depois do draft; o nome ainda muda', async () => {
+      await http
         .patch(`/v1/leagues/${leagueId}`)
         .set(as('ana'))
         .send({ pickSeconds: 20 })
         .expect(409)
-        .expect((r) => expect(r.body.code).toBe('LEAGUE_NOT_IN_SETUP')));
+        .expect((r) => expect(r.body.code).toBe('LEAGUE_NOT_IN_SETUP'));
+      await http
+        .patch(`/v1/leagues/${leagueId}`)
+        .set(as('ana'))
+        .send({ name: 'Liga Renomeada', pickSeconds: 20 })
+        .expect(409);
+      await http
+        .patch(`/v1/leagues/${leagueId}`)
+        .set(as('bia'))
+        .send({ name: 'Liga da Bia' })
+        .expect(404);
+      await http
+        .patch(`/v1/leagues/${leagueId}`)
+        .set(as('ana'))
+        .send({ name: 'Liga Renomeada' })
+        .expect(200)
+        .expect((r) => expect(r.body.name).toBe('Liga Renomeada'));
+    });
 
     it('id que não é uuid: 400', () =>
       http.get('/v1/leagues/abc').set(as('ana')).expect(400));
