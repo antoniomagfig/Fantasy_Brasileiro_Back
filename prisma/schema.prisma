@@ -186,13 +186,20 @@ enum PushPlatform {
   @@map("push_platform")
 }
 
-enum PushKind {
+/// Tipo de notificação (central do app e push).
+enum NotificationKind {
   draft_turn
   trade_received
   trade_accepted
   lineup_reminder
+  trade_rejected
+  draft_scheduled
+  draft_started
+  team_joined
+  team_removed
+  league_deleted
 
-  @@map("push_kind")
+  @@map("notification_kind")
 }
 
 // ---------------------------------------------------------------------------
@@ -212,6 +219,7 @@ model Profile {
 
   pushTokens         PushToken[]
   pushOutbox         PushOutbox[]
+  notifications      Notification[]
   idempotencyKeys    IdempotencyKey[]
   leaguesAsCommish   League[]
   teams              Team[]
@@ -240,7 +248,7 @@ model PushToken {
 model PushOutbox {
   id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId    String    @map("user_id") @db.Uuid
-  kind      PushKind
+  kind      NotificationKind
   title     String
   body      String
   /// Vai no campo data da notificação (o app usa url para abrir a tela).
@@ -259,6 +267,32 @@ model PushOutbox {
   @@index([userId])
   @@index([createdAt])
   @@map("push_outbox")
+}
+
+/// Central de notificações do app: uma linha por usuário e evento, para
+/// todos (com ou sem token de push). Gravada na transação do evento, junto
+/// com a fila de push. Some com a liga (league_id em cascata) e é apagada
+/// depois de 90 dias.
+model Notification {
+  id        String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  /// Liga do evento (botão "Ver liga"); null quando é geral ou a liga sumiu.
+  leagueId  String?          @map("league_id") @db.Uuid
+  kind      NotificationKind
+  title     String
+  body      String
+  /// Rota do app que a notificação abre (a mesma do push).
+  url       String?
+  data      Json             @default("{}")
+  readAt    DateTime?        @map("read_at") @db.Timestamptz(6)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user   Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
+  league League? @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([leagueId])
+  @@map("notifications")
 }
 
 /// Resposta guardada das rotas que mudam elenco ou draft (S). Expira em 24 h.
@@ -521,6 +555,7 @@ model League {
   playerBlocks      PlayerBlock[]
   trades            Trade[]
   playerRoundPoints PlayerRoundPoints[]
+  notifications     Notification[]
 
   @@index([commissionerId])
   @@index([seasonId])

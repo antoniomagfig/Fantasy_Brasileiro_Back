@@ -32,6 +32,9 @@ import {
   CreateLeagueDto,
   type CreateLeagueInput,
   createLeagueSchema,
+  DeleteLeagueDto,
+  type DeleteLeagueInput,
+  deleteLeagueSchema,
   HandoverDto,
   InviteCodeDto,
   JoinLeagueDto,
@@ -138,6 +141,28 @@ export class LeaguesController {
     @Body(new ZodPipe(updateLeagueSchema)) body: UpdateLeagueInput,
   ): Promise<LeagueDto> {
     return this.leagues.update(user, id, body);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Comissário exclui a liga',
+    description:
+      'Vale em qualquer fase e não tem volta: times, elencos, draft, confrontos, trocas e histórico são apagados. Confirma pelo nome da liga no corpo. Os outros donos de time recebem uma notificação (central e push).',
+  })
+  @ApiBody({ type: DeleteLeagueDto })
+  @ApiNoContentResponse()
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: 'CONFIRMATION_MISMATCH: o nome não confere',
+  })
+  @ApiForbiddenResponse({ type: ApiErrorDto })
+  remove(
+    @CurrentUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+    @Body(new ZodPipe(deleteLeagueSchema)) body: DeleteLeagueInput,
+  ): Promise<void> {
+    return this.leagues.remove(user, id, body);
   }
 
   @Get(':id/scoring')

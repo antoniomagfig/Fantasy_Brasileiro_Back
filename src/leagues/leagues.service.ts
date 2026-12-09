@@ -7,6 +7,13 @@ import { Prisma } from '../generated/prisma/client.js';
 import type { League, Profile, Team } from '../generated/prisma/client.js';
 import { UsersService } from '../users/users.service.js';
 import { settleOrder } from '../draft/draft-order.js';
+import { leagueTopic } from '../competition/competition.events.js';
+import { notify } from '../notifications/notify.js';
+import {
+  leagueDeletedNote,
+  teamJoinedNote,
+  teamRemovedNote,
+} from '../notifications/push-messages.js';
 import {
   benchSize,
   checkSettings,
@@ -15,11 +22,13 @@ import {
   leagueEndRound,
   leaguePhaseRounds,
   normalizeInviteCode,
+  sameName,
   type LeagueSettings,
   type SettingsProblem,
 } from './league-rules.js';
 import type {
   CreateLeagueInput,
+  DeleteLeagueInput,
   HandoverDto,
   InviteCodeDto,
   JoinLeagueInput,
@@ -284,6 +293,14 @@ export class LeaguesService {
         await tx.team.delete({ where: { id: teamId } });
         // Ordem já sorteada: fecha o buraco de quem saiu.
         await settleOrder(tx, leagueId);
+        if (!isOwner) {
+          await notify(
+            tx,
+            [team.ownerId],
+            teamRemovedNote({ leagueName: league.name }),
+            { pushUntil: new Date(Date.now() + DAY_MS) },
+          );
+        }
         return;
       }
       if (!isOwner) {
@@ -296,6 +313,61 @@ export class LeaguesService {
         where: { id: teamId },
         data: { ownerId: null, autoDraft: true },
       });
+    });
+  }
+
+  /**
+   * Comissário exclui a liga, em qualquer fase. Confirma pelo nome digitado
+   * (sem diferenciar maiúsculas). Times, elencos, draft, confrontos, trocas
+   * e histórico somem em cascata; a fila de push da liga que ainda não saiu
+   * é descartada, e as notificações da liga somem da central. Cada outro
+   * dono de time recebe um aviso (central e push) de que a liga acabou.
+   */
+  async remove(
+    user: AuthUser,
+    leagueId: string,
+    input: DeleteLeagueInput,
+  ): Promise<void> {
+    await this.prisma.transaction(async (tx) => {
+      const league = await this.lockForCommissioner(tx, user, leagueId);
+      if (!sameName(input.name, league.name)) {
+        throw new ApiError(
+          HttpStatus.BAD_REQUEST,
+          'CONFIRMATION_MISMATCH',
+          'Digite o nome da liga exatamente como aparece para confirmar',
+        );
+      }
+      // Trava o draft também: o relógio do draft não age numa liga que some.
+      await tx.$queryRaw`
+        select id from public.drafts where league_id = ${leagueId}::uuid for update`;
+      const members = await tx.team.findMany({
+        where: { leagueId, ownerId: { not: null } },
+        select: { ownerId: true },
+      });
+      await tx.$executeRaw`
+        delete from public.push_outbox
+         where sent_at is null and data->>'leagueId' = ${leagueId}::text`;
+      // Trocas antes dos elencos: apagar um elenco com proposta pendente
+      // dispararia a invalidação (e as regras de fase) à toa.
+      await tx.trade.deleteMany({ where: { leagueId } });
+      await tx.league.update({
+        where: { id: leagueId },
+        data: { championTeamId: null },
+      });
+      // Quem está com a liga aberta sai dela (app escuta league:{id}).
+      await tx.$executeRaw`
+        select realtime.send(${JSON.stringify({ leagueId })}::jsonb,
+                             'league_deleted'::text,
+                             ${leagueTopic(leagueId)}::text, true)`;
+      await tx.league.delete({ where: { id: leagueId } });
+      await notify(
+        tx,
+        members
+          .map((m) => m.ownerId)
+          .filter((id) => id !== league.commissionerId),
+        leagueDeletedNote({ leagueName: league.name }),
+        { pushUntil: new Date(Date.now() + DAY_MS) },
+      );
     });
   }
 
@@ -335,6 +407,7 @@ export class LeaguesService {
       if (claimed.count === 0) {
         throw ApiError.conflict('INVALID_INVITE', 'Código de convite inválido');
       }
+      await notifyJoined(tx, league, user.id, team.id, true);
       return { leagueId: league.id, teamId: team.id, tookOver: true };
     });
   }
@@ -390,6 +463,7 @@ export class LeaguesService {
     });
     // Ordem já sorteada: quem chega vai para o fim.
     await settleOrder(tx, leagueId);
+    await notifyJoined(tx, league, user.id, team.id, false);
     return { leagueId, teamId: team.id, tookOver: false };
   }
 
@@ -454,6 +528,37 @@ export class LeaguesService {
 }
 
 // ---------------------------------------------------------------------------
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Avisa o comissário que alguém entrou (ou assumiu um time repassado). */
+async function notifyJoined(
+  tx: Tx,
+  league: League,
+  userId: string,
+  teamId: string,
+  tookOver: boolean,
+): Promise<void> {
+  if (userId === league.commissionerId) return;
+  // Em sequência: a transação usa uma conexão só.
+  const profile = await tx.profile.findUnique({ where: { id: userId } });
+  const team = await tx.team.findUnique({ where: { id: teamId } });
+  const teams = await tx.team.count({ where: { leagueId: league.id } });
+  await notify(
+    tx,
+    [league.commissionerId],
+    teamJoinedNote({
+      leagueId: league.id,
+      leagueName: league.name,
+      ownerName: profile?.displayName ?? 'Alguém',
+      teamName: team?.name ?? 'um time',
+      teams,
+      size: league.size,
+      tookOver,
+    }),
+    { pushUntil: new Date(Date.now() + DAY_MS) },
+  );
+}
 
 /** select ... for update na liga: serializa entradas, saídas e mudanças. */
 async function lockLeague(tx: Tx, leagueId: string): Promise<League | null> {

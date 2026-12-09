@@ -9,7 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { lineupReminderPush } from './push-messages.js';
-import { enqueuePush } from './push-outbox.js';
+import { notify } from './notify.js';
 import {
   ANDROID_CHANNEL,
   PUSH_SENDER,
@@ -25,6 +25,8 @@ export const MAX_ATTEMPTS = 3;
 const CLAIM_TIMEOUT = '1 minute';
 /** Linhas que já saíram da fila são apagadas depois disso. */
 const KEEP_FOR = '7 days';
+/** Notificações da central são apagadas depois disso. */
+const NOTIFICATIONS_KEEP_FOR = '90 days';
 /** Intervalo da procura por rodadas que pedem lembrete. */
 const REMINDER_EVERY_MS = 60_000;
 
@@ -113,6 +115,7 @@ export class PushDispatcher
       ) {
         this.lastReminderCheck = now;
         result.reminders = await this.enqueueLineupReminders();
+        await this.pruneNotifications();
       }
       await this.sendPending(result);
       this.lastError = null;
@@ -254,6 +257,13 @@ export class PushDispatcher
        where id = any(${ids}::uuid[])`;
   }
 
+  /** Apaga da central as notificações com mais de 90 dias. */
+  private async pruneNotifications(): Promise<void> {
+    await this.prisma.db.$executeRawUnsafe(`
+      delete from public.notifications
+       where created_at < now() - interval '${NOTIFICATIONS_KEEP_FOR}'`);
+  }
+
   // -------------------------------------------------------------------------
   // Lembrete de escalação
   // -------------------------------------------------------------------------
@@ -312,7 +322,7 @@ export class PushDispatcher
           byUser.set(r.user_id, u);
         }
         for (const [userId, u] of byUser) {
-          await enqueuePush(
+          await notify(
             tx,
             [userId],
             lineupReminderPush({
@@ -321,7 +331,7 @@ export class PushDispatcher
               timeZone: u.timezone,
               leagues: u.leagues,
             }),
-            round.locks_at,
+            { pushUntil: round.locks_at },
           );
         }
       }

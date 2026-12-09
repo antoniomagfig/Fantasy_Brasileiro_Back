@@ -1,14 +1,186 @@
-{"clubes":{
-"262":{"escudos":{"30x30":"https://s3.glbimg.com/escudo30.png","45x45":"https://s3.glbimg.com/escudo45.png","60x60":"https://s3.glbimg.com/escudo60.png"},"nome":"FLA","abreviacao":"FLA","slug":"flamengo","apelido":"Mengão","nome_fantasia":"FLA","id":262,"url_editoria":"https://ge.globo.com/futebol/times/flamengo/","disponivel":true},
-"282":{"escudos":{"30x30":"https://s3.glbimg.com/escudo30.png","45x45":"https://s3.glbimg.com/escudo45.png","60x60":"https://s3.glbimg.com/escudo60.png"},"nome":"CAM","abreviacao":"CAM","slug":"atletico-mg","apelido":"Galo","nome_fantasia":"CAM","id":282,"url_editoria":"https://ge.globo.com/futebol/times/atletico-mg/","disponivel":true},
-"315":{"escudos":{"30x30":"https://s3.glbimg.com/escudo30.png","45x45":"https://s3.glbimg.com/escudo45.png","60x60":"https://s3.glbimg.com/escudo60.png"},"nome":"CHA","abreviacao":"CHA","slug":"chapecoense","apelido":"Verdão do Oeste","nome_fantasia":"CHA","id":315,"url_editoria":"https://ge.globo.com/sc/futebol/times/chapecoense/","disponivel":true}},
-"posicoes":{"1":{"id":1,"nome":"Goleiro","abreviacao":"gol"},"2":{"id":2,"nome":"Lateral","abreviacao":"lat"},"3":{"id":3,"nome":"Zagueiro","abreviacao":"zag"},"4":{"id":4,"nome":"Meia","abreviacao":"mei"},"5":{"id":5,"nome":"Atacante","abreviacao":"ata"},"6":{"id":6,"nome":"Técnico","abreviacao":"tec"}},
-"status":{"2":{"id":2,"nome":"Dúvida"},"3":{"id":3,"nome":"Suspenso"},"5":{"id":5,"nome":"Contundido"},"6":{"id":6,"nome":"Nulo"},"7":{"id":7,"nome":"Provável"}},
-"atletas":[
-{"scout":{"DE":61,"GS":30,"SG":11,"FS":2},"jogos_num":36,"atleta_id":90001,"rodada_id":38,"clube_id":262,"posicao_id":1,"status_id":7,"pontos_num":4.5,"media_num":4.9,"variacao_num":0.3,"preco_num":12.1,"entrou_em_campo":true,"slug":"goleiro-um","apelido":"Goleiro Um","apelido_abreviado":"G. Um","nome":"Goleiro Número Um","foto":"https://s3.glbimg.com/foto_FORMATO.png","craque":0},
-{"scout":{"CA":2,"DS":3,"FC":5,"FF":1,"FS":1,"FT":1},"jogos_num":12,"atleta_id":39656,"rodada_id":38,"clube_id":282,"posicao_id":4,"status_id":2,"pontos_num":0.8,"media_num":2.1,"variacao_num":-0.2,"preco_num":5.4,"entrou_em_campo":true,"slug":"alan-franco","apelido":"Alan Franco","apelido_abreviado":"A. Franco","nome":"Alan Steven Franco Palma","foto":"https://s3.glbimg.com/foto_FORMATO.png","craque":0},
-{"scout":{"G":11,"A":3,"FD":20},"jogos_num":30,"atleta_id":90003,"rodada_id":38,"clube_id":315,"posicao_id":5,"status_id":5,"pontos_num":0,"media_num":5.2,"variacao_num":0,"preco_num":9.0,"entrou_em_campo":false,"slug":"atacante-tres","apelido":"Atacante Três","apelido_abreviado":"A. Três","nome":"Atacante Número Três","foto":null,"craque":0},
-{"scout":{},"jogos_num":0,"atleta_id":103562,"rodada_id":38,"clube_id":315,"posicao_id":3,"status_id":6,"pontos_num":0,"media_num":0,"variacao_num":0,"preco_num":6,"entrou_em_campo":false,"slug":"zagueiro-quatro","apelido":"Zagueiro Quatro","apelido_abreviado":"Z. Quatro","nome":"Zagueiro Número Quatro","foto":"https://s3.glbimg.com/foto_FORMATO.png","craque":0},
-{"scout":{"V":20},"jogos_num":38,"atleta_id":90005,"rodada_id":38,"clube_id":262,"posicao_id":6,"status_id":7,"pontos_num":3.1,"media_num":4.0,"variacao_num":0,"preco_num":10,"entrou_em_campo":true,"slug":"tecnico-cinco","apelido":"Técnico Cinco","apelido_abreviado":"T. Cinco","nome":"Técnico Número Cinco","foto":null,"craque":0},
-{"scout":{"DS":40,"FC":20},"jogos_num":33,"atleta_id":90006,"rodada_id":38,"clube_id":282,"posicao_id":2,"status_id":3,"pontos_num":2,"media_num":3.3,"variacao_num":0,"preco_num":7.2,"entrou_em_campo":true,"slug":"lateral-seis","apelido":"Lateral Seis","apelido_abreviado":"L. Seis","nome":"Lateral Número Seis","foto":null,"craque":0}
-]}
+{
+  "clubes": {
+    "262": {
+      "escudos": {
+        "30x30": "https://s3.glbimg.com/escudo30.png",
+        "45x45": "https://s3.glbimg.com/escudo45.png",
+        "60x60": "https://s3.glbimg.com/escudo60.png"
+      },
+      "nome": "FLA",
+      "abreviacao": "FLA",
+      "slug": "flamengo",
+      "apelido": "Mengão",
+      "nome_fantasia": "FLA",
+      "id": 262,
+      "url_editoria": "https://ge.globo.com/futebol/times/flamengo/",
+      "disponivel": true
+    },
+    "282": {
+      "escudos": {
+        "30x30": "https://s3.glbimg.com/escudo30.png",
+        "45x45": "https://s3.glbimg.com/escudo45.png",
+        "60x60": "https://s3.glbimg.com/escudo60.png"
+      },
+      "nome": "CAM",
+      "abreviacao": "CAM",
+      "slug": "atletico-mg",
+      "apelido": "Galo",
+      "nome_fantasia": "CAM",
+      "id": 282,
+      "url_editoria": "https://ge.globo.com/futebol/times/atletico-mg/",
+      "disponivel": true
+    },
+    "315": {
+      "escudos": {
+        "30x30": "https://s3.glbimg.com/escudo30.png",
+        "45x45": "https://s3.glbimg.com/escudo45.png",
+        "60x60": "https://s3.glbimg.com/escudo60.png"
+      },
+      "nome": "CHA",
+      "abreviacao": "CHA",
+      "slug": "chapecoense",
+      "apelido": "Verdão do Oeste",
+      "nome_fantasia": "CHA",
+      "id": 315,
+      "url_editoria": "https://ge.globo.com/sc/futebol/times/chapecoense/",
+      "disponivel": true
+    }
+  },
+  "posicoes": {
+    "1": { "id": 1, "nome": "Goleiro", "abreviacao": "gol" },
+    "2": { "id": 2, "nome": "Lateral", "abreviacao": "lat" },
+    "3": { "id": 3, "nome": "Zagueiro", "abreviacao": "zag" },
+    "4": { "id": 4, "nome": "Meia", "abreviacao": "mei" },
+    "5": { "id": 5, "nome": "Atacante", "abreviacao": "ata" },
+    "6": { "id": 6, "nome": "Técnico", "abreviacao": "tec" }
+  },
+  "status": {
+    "2": { "id": 2, "nome": "Dúvida" },
+    "3": { "id": 3, "nome": "Suspenso" },
+    "5": { "id": 5, "nome": "Contundido" },
+    "6": { "id": 6, "nome": "Nulo" },
+    "7": { "id": 7, "nome": "Provável" }
+  },
+  "atletas": [
+    {
+      "scout": { "DE": 61, "GS": 30, "SG": 11, "FS": 2 },
+      "jogos_num": 36,
+      "atleta_id": 90001,
+      "rodada_id": 38,
+      "clube_id": 262,
+      "posicao_id": 1,
+      "status_id": 7,
+      "pontos_num": 4.5,
+      "media_num": 4.9,
+      "variacao_num": 0.3,
+      "preco_num": 12.1,
+      "entrou_em_campo": true,
+      "slug": "goleiro-um",
+      "apelido": "Goleiro Um",
+      "apelido_abreviado": "G. Um",
+      "nome": "Goleiro Número Um",
+      "foto": "https://s3.glbimg.com/foto_FORMATO.png",
+      "craque": 0
+    },
+    {
+      "scout": { "CA": 2, "DS": 3, "FC": 5, "FF": 1, "FS": 1, "FT": 1 },
+      "jogos_num": 12,
+      "atleta_id": 39656,
+      "rodada_id": 38,
+      "clube_id": 282,
+      "posicao_id": 4,
+      "status_id": 2,
+      "pontos_num": 0.8,
+      "media_num": 2.1,
+      "variacao_num": -0.2,
+      "preco_num": 5.4,
+      "entrou_em_campo": true,
+      "slug": "alan-franco",
+      "apelido": "Alan Franco",
+      "apelido_abreviado": "A. Franco",
+      "nome": "Alan Steven Franco Palma",
+      "foto": "https://s3.glbimg.com/foto_FORMATO.png",
+      "craque": 0
+    },
+    {
+      "scout": { "G": 11, "A": 3, "FD": 20 },
+      "jogos_num": 30,
+      "atleta_id": 90003,
+      "rodada_id": 38,
+      "clube_id": 315,
+      "posicao_id": 5,
+      "status_id": 5,
+      "pontos_num": 0,
+      "media_num": 5.2,
+      "variacao_num": 0,
+      "preco_num": 9.0,
+      "entrou_em_campo": false,
+      "slug": "atacante-tres",
+      "apelido": "Atacante Três",
+      "apelido_abreviado": "A. Três",
+      "nome": "Atacante Número Três",
+      "foto": null,
+      "craque": 0
+    },
+    {
+      "scout": {},
+      "jogos_num": 0,
+      "atleta_id": 103562,
+      "rodada_id": 38,
+      "clube_id": 315,
+      "posicao_id": 3,
+      "status_id": 6,
+      "pontos_num": 0,
+      "media_num": 0,
+      "variacao_num": 0,
+      "preco_num": 6,
+      "entrou_em_campo": false,
+      "slug": "zagueiro-quatro",
+      "apelido": "Zagueiro Quatro",
+      "apelido_abreviado": "Z. Quatro",
+      "nome": "Zagueiro Número Quatro",
+      "foto": "https://s3.glbimg.com/foto_FORMATO.png",
+      "craque": 0
+    },
+    {
+      "scout": { "V": 20 },
+      "jogos_num": 38,
+      "atleta_id": 90005,
+      "rodada_id": 38,
+      "clube_id": 262,
+      "posicao_id": 6,
+      "status_id": 7,
+      "pontos_num": 3.1,
+      "media_num": 4.0,
+      "variacao_num": 0,
+      "preco_num": 10,
+      "entrou_em_campo": true,
+      "slug": "tecnico-cinco",
+      "apelido": "Técnico Cinco",
+      "apelido_abreviado": "T. Cinco",
+      "nome": "Técnico Número Cinco",
+      "foto": null,
+      "craque": 0
+    },
+    {
+      "scout": { "DS": 40, "FC": 20 },
+      "jogos_num": 33,
+      "atleta_id": 90006,
+      "rodada_id": 38,
+      "clube_id": 282,
+      "posicao_id": 2,
+      "status_id": 3,
+      "pontos_num": 2,
+      "media_num": 3.3,
+      "variacao_num": 0,
+      "preco_num": 7.2,
+      "entrou_em_campo": true,
+      "slug": "lateral-seis",
+      "apelido": "Lateral Seis",
+      "apelido_abreviado": "L. Seis",
+      "nome": "Lateral Número Seis",
+      "foto": null,
+      "craque": 0
+    }
+  ]
+}

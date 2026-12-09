@@ -54,6 +54,7 @@ export const ERROR_CODES = [
   'TRADES_CLOSED',
   'TRADE_NOT_PENDING',
   'TRADE_INVALID',
+  'CONFIRMATION_MISMATCH',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

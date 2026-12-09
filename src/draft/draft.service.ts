@@ -10,8 +10,12 @@ import {
   type Team,
 } from '../generated/prisma/client.js';
 import { MIN_TEAMS, startRoundIfDraftNow } from '../leagues/league-rules.js';
-import { draftTurnPush } from '../notifications/push-messages.js';
-import { enqueuePush } from '../notifications/push-outbox.js';
+import {
+  draftScheduledNote,
+  draftStartedNote,
+  draftTurnPush,
+} from '../notifications/push-messages.js';
+import { notify } from '../notifications/notify.js';
 import { drawOrder, settleOrder } from './draft-order.js';
 import {
   allowedPositions,
@@ -106,6 +110,7 @@ export class DraftService {
       const scheduledAt = input.scheduledAt
         ? new Date(input.scheduledAt)
         : null;
+      const previous = draft?.scheduledAt ?? null;
       if (scheduledAt && scheduledAt <= (await dbNow(tx))) {
         throw new ApiError(
           HttpStatus.BAD_REQUEST,
@@ -135,6 +140,9 @@ export class DraftService {
           scheduledAt: scheduledAt?.toISOString() ?? null,
         },
       );
+      if (previous?.getTime() !== scheduledAt?.getTime()) {
+        await notifyScheduled(tx, league, scheduledAt, previous);
+      }
       return readState(tx, league);
     });
   }
@@ -545,6 +553,16 @@ export class DraftService {
     await setDeadline(tx, draft.id, firstMs);
     const startCtx = { league: updatedLeague, draft, teams: order };
     await this.emit(tx, startCtx, 'draft_started', { order: orderDto(order) });
+    // Quem está na vez já recebe "sua vez"; o comissário foi quem começou.
+    const first = isAutoTeam(order[0]!) ? null : order[0]!.ownerId;
+    await notify(
+      tx,
+      order
+        .map((t) => t.ownerId)
+        .filter((id) => id !== first && id !== league.commissionerId),
+      draftStartedNote({ leagueId: league.id, leagueName: league.name }),
+      { pushUntil: new Date(Date.now() + 60 * 60 * 1000) },
+    );
     await this.notifyTurn(tx, startCtx, order[0]!, 1, firstMs);
   }
 
@@ -796,7 +814,7 @@ export class DraftService {
     ms: number,
   ): Promise<void> {
     if (isAutoTeam(team)) return;
-    await enqueuePush(
+    await notify(
       tx,
       [team.ownerId],
       draftTurnPush({
@@ -806,7 +824,7 @@ export class DraftService {
         totalPicks: ctx.draft.totalPicks,
         pickSeconds: Math.round(ms / 1000),
       }),
-      new Date(Date.now() + ms),
+      { pushUntil: new Date(Date.now() + ms) },
     );
   }
 
@@ -906,6 +924,39 @@ export class DraftService {
 }
 
 // ---------------------------------------------------------------------------
+
+/**
+ * Avisa os donos de time (menos o comissário, que marcou) que o draft foi
+ * marcado, remarcado ou desmarcado, cada um no próprio fuso.
+ */
+async function notifyScheduled(
+  tx: Tx,
+  league: League,
+  scheduledAt: Date | null,
+  previous: Date | null,
+): Promise<void> {
+  const owners = await tx.team.findMany({
+    where: { leagueId: league.id, ownerId: { not: league.commissionerId } },
+    select: { owner: { select: { id: true, timezone: true } } },
+  });
+  // Push até a hora marcada (ou por um dia, quando desmarca).
+  const pushUntil = scheduledAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000);
+  for (const { owner } of owners) {
+    if (!owner) continue;
+    await notify(
+      tx,
+      [owner.id],
+      draftScheduledNote({
+        leagueId: league.id,
+        leagueName: league.name,
+        scheduledAt,
+        previous,
+        timeZone: owner.timezone,
+      }),
+      { pushUntil },
+    );
+  }
+}
 
 async function lockDraft(tx: Tx, leagueId: string): Promise<Draft | null> {
   const rows = await tx.$queryRaw<{ id: string }[]>`

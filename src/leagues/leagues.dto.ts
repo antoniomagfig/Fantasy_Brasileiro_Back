@@ -77,6 +77,20 @@ export type JoinLeagueInput = z.infer<typeof joinLeagueSchema>;
 
 export const updateTeamSchema = z.strictObject({ name: teamName });
 
+export const deleteLeagueSchema = z.strictObject({
+  name: z.string().min(1).max(80),
+});
+export type DeleteLeagueInput = z.infer<typeof deleteLeagueSchema>;
+
+export class DeleteLeagueDto {
+  @ApiProperty({
+    example: 'Liga dos Amigos',
+    description:
+      'Nome da liga digitado pelo comissário, para confirmar (maiúsculas e espaços nas pontas não importam)',
+  })
+  name: string;
+}
+
 export class CreateLeagueDto {
   @ApiProperty({ minLength: 3, maxLength: 40, example: 'Liga dos Amigos' })
   name: string;

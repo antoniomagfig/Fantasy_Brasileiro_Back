@@ -1,5 +1,6 @@
 import {
   checkSettings,
+  sameName,
   defaultStartRound,
   generateInviteCode,
   isValidScoutPoints,
@@ -119,5 +120,13 @@ describe('startRoundIfDraftNow', () => {
     expect(startRoundIfDraftNow(10, 28, 10, 'semi')).toBe(28);
     expect(startRoundIfDraftNow(10, 29, 10, 'semi')).toBeNull();
     expect(startRoundIfDraftNow(10, null, 10, 'semi')).toBeNull();
+  });
+});
+
+describe('sameName (confirmação da exclusão)', () => {
+  it('ignora maiúsculas e espaços sobrando', () => {
+    expect(sameName('  liga dos  AMIGOS ', 'Liga dos Amigos')).toBe(true);
+    expect(sameName('Liga dos Amigo', 'Liga dos Amigos')).toBe(false);
+    expect(sameName('', 'Liga dos Amigos')).toBe(false);
   });
 });

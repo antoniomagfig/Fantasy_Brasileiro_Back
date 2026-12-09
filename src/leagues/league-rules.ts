@@ -146,3 +146,10 @@ export function isValidScoutPoints(points: number): boolean {
     Math.abs(points * 100 - Math.round(points * 100)) < 1e-6
   );
 }
+
+/** Confirmação da exclusão: ignora espaços nas pontas e maiúsculas. */
+export function sameName(typed: string, name: string): boolean {
+  const norm = (v: string) =>
+    v.trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
+  return norm(typed) === norm(name);
+}

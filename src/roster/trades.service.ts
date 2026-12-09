@@ -8,8 +8,9 @@ import type { Prisma } from '../generated/prisma/client.js';
 import {
   tradeAcceptedPush,
   tradeReceivedPush,
+  tradeRejectedNote,
 } from '../notifications/push-messages.js';
-import { enqueuePush } from '../notifications/push-outbox.js';
+import { notify } from '../notifications/notify.js';
 import {
   describeTradeShapeProblem,
   freeSlots,
@@ -204,7 +205,7 @@ export class TradesService {
         tradeId: trade.id,
         proposerTeamId: proposer.id,
       });
-      await enqueuePush(
+      await notify(
         tx,
         [receiver.ownerId],
         tradeReceivedPush({
@@ -215,7 +216,7 @@ export class TradesService {
           offered: playerNames(trade, proposer.id),
           requested: playerNames(trade, receiver.id),
         }),
-        new Date(Date.now() + PUSH_TTL_MS),
+        { pushUntil: new Date(Date.now() + PUSH_TTL_MS) },
       );
       return toDto(trade, user.id);
     });
@@ -410,7 +411,7 @@ export class TradesService {
       'trade_accepted',
       payload,
     );
-    await enqueuePush(
+    await notify(
       tx,
       [proposer.ownerId],
       tradeAcceptedPush({
@@ -421,7 +422,7 @@ export class TradesService {
         incoming: playerNames(trade, receiver.id),
         outgoing: playerNames(trade, proposer.id),
       }),
-      new Date(Date.now() + PUSH_TTL_MS),
+      { pushUntil: new Date(Date.now() + PUSH_TTL_MS) },
     );
     return { ok: true, trade: toDto(accepted, user.id) };
   }
@@ -468,6 +469,24 @@ export class TradesService {
         status === 'rejected' ? 'trade_rejected' : 'trade_cancelled',
         { leagueId: trade.leagueId, tradeId },
       );
+      if (status === 'rejected') {
+        // Só na central: recusa não pede ação de ninguém, não vale um push.
+        const league = await tx.league.findUnique({
+          where: { id: trade.leagueId },
+          select: { name: true },
+        });
+        await notify(
+          tx,
+          [otherSide.ownerId],
+          tradeRejectedNote({
+            leagueId: trade.leagueId,
+            leagueName: league?.name ?? 'sua liga',
+            tradeId,
+            receiverTeamName: ownerSide.name,
+          }),
+          { pushUntil: null },
+        );
+      }
       return toDto(saved, user.id);
     });
   }
