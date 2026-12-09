@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { ROSTER_SIZE } from '../leagues/league-rules.js';
+import { MAX_ROSTER_SIZE } from '../leagues/league-rules.js';
 import { FORMATIONS, type FormationCode } from '../sports/formations.js';
 
 /**
@@ -40,7 +40,7 @@ export function countPositions(positions: Iterable<Position>): PositionCounts {
   return counts;
 }
 
-/** Rodada do draft (1 a 18) de uma escolha. */
+/** Rodada do draft (1 ao tamanho do elenco) de uma escolha. */
 export function draftRound(pickNo: number, teams: number): number {
   return Math.ceil(pickNo / teams);
 }
@@ -55,8 +55,8 @@ export function slotForPick(pickNo: number, teams: number): number {
   return round % 2 === 1 ? index + 1 : teams - index;
 }
 
-export function totalPicks(teams: number): number {
-  return teams * ROSTER_SIZE;
+export function totalPicks(teams: number, rosterSize: number): number {
+  return teams * rosterSize;
 }
 
 /** Fisher-Yates com o gerador criptográfico: ordem do draft sorteada. */
@@ -100,7 +100,7 @@ export function canStillField(
 export function allowedPositions(
   counts: PositionCounts,
   picksMade: number,
-  rosterSize = ROSTER_SIZE,
+  rosterSize = MAX_ROSTER_SIZE,
 ): Position[] {
   const picksLeftAfter = rosterSize - picksMade - 1;
   if (picksLeftAfter < 0) return [];

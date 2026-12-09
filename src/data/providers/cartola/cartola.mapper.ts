@@ -99,7 +99,17 @@ export function mapClub(c: CartolaClube): Club {
     name: c.nome,
     abbreviation: c.abreviacao,
     slug: c.slug,
+    badgeUrl: biggestBadge(c.escudos),
   };
+}
+
+/** Escudo no maior tamanho ("60x60" > "45x45" > "30x30"). */
+function biggestBadge(escudos: Record<string, string> | undefined) {
+  const sizes = Object.entries(escudos ?? {})
+    .map(([key, url]) => ({ px: Number.parseInt(key, 10), url }))
+    .filter((e) => Number.isFinite(e.px) && /^https?:\/\//.test(e.url ?? ''))
+    .sort((a, b) => b.px - a.px);
+  return sizes[0]?.url ?? null;
 }
 
 /** Devolve null para técnicos e posições desconhecidas. */

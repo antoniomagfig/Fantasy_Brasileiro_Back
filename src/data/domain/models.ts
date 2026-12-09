@@ -19,6 +19,15 @@ export class Club {
 
   @ApiProperty({ example: 'flamengo' })
   slug: string;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example:
+      'https://s3.glbimg.com/v1/AUTH_58d78b787ec34892b5aaa0c7a146155f/cartola_svg_119/escudo/30/04/38/0012c4f4e0-c3c8-4f1b-b4e7-ef0d3b0e5c3020230830043800',
+    description: 'Escudo do clube, o maior tamanho que o provedor oferece',
+  })
+  badgeUrl: string | null;
 }
 
 export class Player {

@@ -6,6 +6,7 @@ import {
 } from '../../domain/enums.js';
 import { cartolaFixture } from '../../../../test/fixtures/cartola/index.js';
 import {
+  mapClub,
   CARTOLA_SCOUTS,
   mapMatch,
   mapPlayer,
@@ -21,6 +22,30 @@ import type {
 } from './cartola.types.js';
 
 describe('cartola.mapper', () => {
+  describe('mapClub', () => {
+    const base = { id: 262, nome: 'FLA', abreviacao: 'FLA', slug: 'flamengo' };
+
+    it('escudo no maior tamanho disponível', () => {
+      expect(
+        mapClub({
+          ...base,
+          escudos: {
+            '30x30': 'https://x/30.png',
+            '60x60': 'https://x/60.png',
+            '45x45': 'https://x/45.png',
+          },
+        }).badgeUrl,
+      ).toBe('https://x/60.png');
+    });
+
+    it('sem escudo (ou URL inválida): null', () => {
+      expect(mapClub(base).badgeUrl).toBeNull();
+      expect(
+        mapClub({ ...base, escudos: { '60x60': '' } }).badgeUrl,
+      ).toBeNull();
+    });
+  });
+
   describe('mapScouts', () => {
     it('converte os códigos do Cartola para o formato interno', () => {
       expect(mapScouts({ CA: 1, DS: 1, FC: 3, FD: 1 })).toEqual({

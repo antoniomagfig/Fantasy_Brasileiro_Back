@@ -14,7 +14,8 @@ const MAX_ACTIONS_PER_TICK = 200;
 
 /**
  * Relógio do draft: a cada DRAFT_CLOCK_MS procura no banco escolhas com
- * prazo vencido e drafts agendados que já deviam ter começado.
+ * prazo vencido. Não começa draft: o horário marcado é só informativo e
+ * quem começa é o comissário.
  *
  * Não guarda estado em memória: o prazo está em drafts.pick_deadline. Se o
  * processo reiniciar no meio do draft, a primeira volta depois da subida

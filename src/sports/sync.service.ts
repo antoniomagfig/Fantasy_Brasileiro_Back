@@ -275,6 +275,7 @@ export class SyncService {
             name: club.name,
             shortName: club.abbreviation,
             slug: club.slug,
+            badgeUrl: club.badgeUrl,
           })),
         });
         await this.createRefs(
@@ -289,13 +290,15 @@ export class SyncService {
       if (toUpdate.length > 0) {
         await tx.$executeRaw`
           update public.clubs as t
-             set name = v.name, short_name = v.short_name, slug = v.slug
+             set name = v.name, short_name = v.short_name, slug = v.slug,
+                 badge_url = v.badge_url
             from unnest(
               ${toUpdate.map((u) => u.id)}::uuid[],
               ${toUpdate.map((u) => u.club.name)}::text[],
               ${toUpdate.map((u) => u.club.abbreviation)}::text[],
-              ${toUpdate.map((u) => u.club.slug)}::text[]
-            ) as v(id, name, short_name, slug)
+              ${toUpdate.map((u) => u.club.slug)}::text[],
+              ${toUpdate.map((u) => u.club.badgeUrl)}::text[]
+            ) as v(id, name, short_name, slug, badge_url)
            where t.id = v.id`;
       }
       c.created += toCreate.length;

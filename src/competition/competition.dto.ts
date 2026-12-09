@@ -68,6 +68,12 @@ export class LineupPlayerDto {
   @ApiProperty({ nullable: true, type: String, example: 'FLA' })
   clubShortName: string | null;
   @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Escudo do clube (URL do provedor; só para desenvolvimento)',
+  })
+  clubBadgeUrl: string | null;
+  @ApiProperty({
     enum: ['active', 'doubtful', 'injured', 'suspended', 'left'],
   })
   status: string;

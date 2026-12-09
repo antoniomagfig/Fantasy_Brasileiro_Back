@@ -12,6 +12,8 @@ export interface CartolaClube {
   slug: string;
   apelido?: string;
   nome_fantasia?: string;
+  /** URLs do escudo por tamanho: "30x30", "45x45", "60x60". */
+  escudos?: Record<string, string>;
 }
 
 export interface CartolaMercadoStatus {

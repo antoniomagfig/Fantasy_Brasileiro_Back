@@ -276,6 +276,7 @@ async function readTeamRound(
           name: l.player.name,
           position: l.position,
           clubShortName: l.player.club?.shortName ?? null,
+          clubBadgeUrl: l.player.club?.badgeUrl ?? null,
           status: l.player.status,
           role: l.role,
           points: Number(p?.points ?? 0),

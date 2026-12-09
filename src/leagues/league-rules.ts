@@ -9,10 +9,16 @@ export const DEFAULT_TEAMS = 10;
 export const MIN_PICK_SECONDS = 15;
 export const MAX_PICK_SECONDS = 60;
 export const DEFAULT_PICK_SECONDS = 30;
-export const DEFAULT_FA_ADDS_PER_ROUND = 3;
-export const MAX_FA_ADDS_PER_ROUND = 10;
-/** 11 titulares + 7 reservas, todos escolhidos no draft. */
-export const ROSTER_SIZE = 18;
+/** Titulares em campo em toda formação. */
+export const STARTERS = 11;
+/**
+ * Elenco = 11 titulares + 4 a 7 reservas, todos escolhidos no draft. O
+ * comissário escolhe antes do draft; o mesmo número é o teto do elenco na
+ * free agency (contratações sem limite por rodada).
+ */
+export const MIN_ROSTER_SIZE = 15;
+export const MAX_ROSTER_SIZE = 18;
+export const DEFAULT_ROSTER_SIZE = 18;
 export const MIN_SCOUT_POINTS = -10;
 export const MAX_SCOUT_POINTS = 10;
 
@@ -23,7 +29,12 @@ export interface LeagueSettings {
   startRound: number;
   playoffFormat: PlayoffFormat;
   pickSeconds: number;
-  faAddsPerRound: number;
+  rosterSize: number;
+}
+
+/** Reservas no banco para um tamanho de elenco. */
+export function benchSize(rosterSize: number): number {
+  return rosterSize - STARTERS;
 }
 
 /** Fase de liga só ida: N-1 rodadas, ou N quando N é ímpar (folga). */
@@ -60,7 +71,7 @@ export type SettingsProblem =
 
 /**
  * Confere as regras que cruzam campos. Os limites de cada campo (4 a 12
- * times, 15 a 60 s) ficam no schema do corpo e no banco.
+ * times, 15 a 60 s, elenco de 15 a 18) ficam no schema do corpo e no banco.
  * firstOpenRound = primeira rodada que ainda não travou (null = nenhuma).
  */
 export function checkSettings(

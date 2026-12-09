@@ -41,6 +41,12 @@ export class ClubDto {
   @ApiProperty({ example: 'FLA' }) shortName: string;
   @ApiProperty({ nullable: true, type: String, example: 'flamengo' }) slug:
     string | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Escudo do clube (URL do provedor; só para desenvolvimento)',
+  })
+  badgeUrl: string | null;
 }
 
 export class PlayerDto {
@@ -54,12 +60,31 @@ export class PlayerDto {
     string | null;
   @ApiProperty({ nullable: true, type: String, example: 'FLA' }) clubShortName:
     string | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Escudo do clube (URL do provedor; só para desenvolvimento)',
+  })
+  clubBadgeUrl: string | null;
   @ApiProperty({ example: 30 }) gamesPlayed: number;
+  @ApiProperty({
+    example: 182.4,
+    description:
+      'Pontos na temporada anterior (critério da escolha automática)',
+  })
+  prevSeasonPoints: number;
 }
 
 export class PlayerPageDto {
   @ApiProperty({ type: [PlayerDto] }) items: PlayerDto[];
-  @ApiProperty({ example: 812 }) total: number;
+  @ApiProperty({
+    example: 812,
+    description:
+      'Total que bate com os filtros (não só a página). Peça a próxima página com offset += limit até offset >= total.',
+  })
+  total: number;
+  @ApiProperty({ example: 50 }) limit: number;
+  @ApiProperty({ example: 0 }) offset: number;
 }
 
 export class ScoutTypeDto {
@@ -79,6 +104,8 @@ export const playersQuerySchema = z.strictObject({
     .enum(['true', 'false'])
     .transform((v) => v === 'true')
     .optional(),
+  availableInLeague: z.uuid().optional(),
+  sort: z.enum(['name', 'prevSeasonPoints', 'gamesPlayed']).default('name'),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
