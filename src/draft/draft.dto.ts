@@ -173,7 +173,12 @@ export class DraftPickDto {
 
 export class DraftStateDto {
   @ApiProperty({ format: 'uuid' }) leagueId: string;
-  @ApiProperty({ enum: DRAFT_STATES }) status: DraftState;
+  @ApiProperty({
+    enum: DRAFT_STATES,
+    description:
+      'not_scheduled: sem horário marcado (mesmo com a ordem sorteada ou times prontos); scheduled: horário marcado, esperando o comissário começar; live; paused; done',
+  })
+  status: DraftState;
   @ApiProperty({
     type: String,
     format: 'date-time',
