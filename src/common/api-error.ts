@@ -36,6 +36,11 @@ export const ERROR_CODES = [
   'PLAYER_TAKEN',
   'PLAYER_NOT_AVAILABLE',
   'FORMATION_IMPOSSIBLE',
+  'INVALID_LINEUP',
+  'LINEUP_VERSION_CONFLICT',
+  'ROUND_LOCKED',
+  'LEAGUE_NOT_ACTIVE',
+  'TEAM_FROZEN',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

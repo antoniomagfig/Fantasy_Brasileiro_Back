@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import type { AuthUser } from '../auth/auth-user.js';
 import { ApiError, type ErrorCode } from '../common/api-error.js';
+import { createLeagueSchedule } from '../competition/schedule.js';
 import { PrismaService, type Tx } from '../database/prisma.service.js';
 import {
   Prisma,
@@ -632,8 +633,8 @@ export class DraftService {
   }
 
   /**
-   * Fim do draft: elencos (roster_slots), histórico, escalação inicial e a
-   * liga passa para a temporada regular.
+   * Fim do draft: elencos (roster_slots), histórico, escalação inicial,
+   * confrontos da fase de liga, e a liga passa para a temporada regular.
    */
   private async finishLocked(tx: Tx, ctx: Ctx): Promise<void> {
     const { draft, league } = ctx;
@@ -712,6 +713,12 @@ export class DraftService {
         ],
       });
     }
+    // Fase de liga: confrontos de todas as rodadas e classificação zerada.
+    await createLeagueSchedule(
+      tx,
+      league,
+      ctx.teams.map((t) => t.id),
+    );
     await this.emit(tx, ctx, 'draft_finished', {});
   }
 

@@ -45,6 +45,11 @@ export class RoundSyncResultDto {
     description: 'Nova trava da rodada',
   })
   locksAt: string | null;
+  @ApiProperty({
+    description:
+      'Ligas com pontos recalculados (rodada travada ou fechada; 0 antes da trava)',
+  })
+  scoredLeagues: number;
 }
 
 export class RoundSyncFailureDto {
