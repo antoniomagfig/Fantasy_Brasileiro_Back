@@ -49,6 +49,7 @@ describe('modo replay (banco)', () => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = SERVICE_KEY;
     process.env.DRAFT_CLOCK_MS = '0';
     process.env.ROUNDS_CLOCK_MS = '0';
+    process.env.PUSH_CLOCK_MS = '0';
     process.env.SEASON_REPLAY = 'true';
     delete process.env.SUPABASE_URL;
     delete process.env.SYNC_CRON;

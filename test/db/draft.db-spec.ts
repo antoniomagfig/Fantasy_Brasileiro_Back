@@ -39,6 +39,7 @@ async function bootApp(clockMs = 0) {
   process.env.DATABASE_URL = testDatabaseUrl();
   process.env.SUPABASE_JWT_SECRET = JWT_SECRET;
   process.env.DRAFT_CLOCK_MS = String(clockMs);
+  process.env.PUSH_CLOCK_MS = '0';
   delete process.env.SUPABASE_URL;
   delete process.env.SYNC_CRON;
   // O ConfigModule lê o ambiente quando o módulo é avaliado: módulos novos
