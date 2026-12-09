@@ -1114,7 +1114,12 @@ async function readState(db: Tx, league: League): Promise<DraftStateDto> {
         orderBy: { pickNo: 'asc' },
       })
     : [];
-  const status = draft?.status ?? 'not_scheduled';
+  // A linha de drafts pode existir sem horário (sorteio, "pronto" ou data
+  // desmarcada): para o app, isso ainda é "não marcado".
+  const status =
+    !draft || (draft.status === 'scheduled' && !draft.scheduledAt)
+      ? 'not_scheduled'
+      : draft.status;
   const started = draft && draft.status !== 'scheduled';
   const ctx = draft ? { league, draft, teams } : null;
   return {

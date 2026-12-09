@@ -293,6 +293,15 @@ describe('modo replay (banco)', () => {
       if (!name) return Promise.resolve(new Response(null, { status: 204 }));
       const body = cartolaFixture<Record<string, unknown>>(name);
       if (url.pathname === '/mercado/status') body.temporada = year;
+      // Partidas do Cartola têm id global (sem ano): com os ids das
+      // fixtures, esta sincronização "acharia" as partidas de 2026 do teste
+      // da API e as moveria para 2035 (ou, rodando antes, faria o teste da
+      // API achar as dele já importadas). Ids próprios evitam a colisão.
+      if (Array.isArray(body.partidas)) {
+        body.partidas = (body.partidas as { partida_id: number }[]).map(
+          (p) => ({ ...p, partida_id: p.partida_id + 1_000_000 }),
+        );
+      }
       return Promise.resolve(Response.json(body));
     });
     const res = await http
