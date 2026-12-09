@@ -283,7 +283,7 @@ describe('notificações push (banco)', () => {
         kind: 'trade_received',
         title: 'Proposta de troca',
         data: {
-          url: `/free-agency?liga=${leagueId}&aba=trocas`,
+          url: `/liga/${leagueId}?aba=mercado&mercado=trocas`,
           tradeId: res.body.id,
         },
       });

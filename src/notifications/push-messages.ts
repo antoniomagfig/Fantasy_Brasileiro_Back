@@ -72,7 +72,7 @@ export function tradeReceivedPush(p: {
     title: 'Proposta de troca',
     body: `${p.proposerTeamName} oferece ${joinNames(p.offered)} por ${joinNames(p.requested)} (${p.leagueName}).`,
     data: {
-      url: `/free-agency?liga=${p.leagueId}&aba=trocas`,
+      url: `/liga/${p.leagueId}?aba=mercado&mercado=trocas`,
       leagueId: p.leagueId,
       tradeId: p.tradeId,
     },
@@ -94,7 +94,7 @@ export function tradeAcceptedPush(p: {
     title: 'Troca aceita',
     body: `${p.receiverTeamName} aceitou: chega ${joinNames(p.incoming)}, sai ${joinNames(p.outgoing)} (${p.leagueName}).`,
     data: {
-      url: `/free-agency?liga=${p.leagueId}&aba=trocas`,
+      url: `/liga/${p.leagueId}?aba=mercado&mercado=trocas`,
       leagueId: p.leagueId,
       tradeId: p.tradeId,
     },
@@ -133,7 +133,7 @@ export function lineupReminderPush(p: {
       ? `Confira a escalação de ${single.name} antes da trava.`
       : `Confira a escalação nas suas ${p.leagues.length} ligas antes da trava.`,
     data: {
-      url: single ? `/liga/${single.id}?aba=escalacao` : '/meu-time',
+      url: single ? `/liga/${single.id}?aba=escalacao` : '/',
       round: p.roundNumber,
       ...(single ? { leagueId: single.id } : {}),
     },

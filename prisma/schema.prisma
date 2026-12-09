@@ -201,12 +201,14 @@ enum PushKind {
 
 /// id = auth.users.id (FK e trigger de cadastro em SQL, na migração).
 model Profile {
-  id          String   @id @db.Uuid
-  displayName String   @map("display_name")
-  avatarUrl   String?  @map("avatar_url")
-  timezone    String   @default("America/Sao_Paulo")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id              String   @id @db.Uuid
+  displayName     String   @map("display_name")
+  /// Nome do time padrão (cadastro), usado ao criar/entrar numa liga.
+  defaultTeamName String?  @map("default_team_name")
+  avatarUrl       String?  @map("avatar_url")
+  timezone        String   @default("America/Sao_Paulo")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   pushTokens         PushToken[]
   pushOutbox         PushOutbox[]

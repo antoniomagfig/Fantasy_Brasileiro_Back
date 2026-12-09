@@ -13,6 +13,7 @@ const isTimeZone = (tz: string) => {
 export const updateMeSchema = z
   .strictObject({
     displayName: z.string().trim().min(1).max(40).optional(),
+    defaultTeamName: z.string().trim().min(1).max(30).nullable().optional(),
     avatarUrl: z.url().max(500).nullable().optional(),
     timezone: z
       .string()
@@ -32,6 +33,15 @@ export class ProfileDto {
 
   @ApiProperty({ example: 'Antonio' })
   displayName: string;
+
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    example: 'Os Boleiros',
+    description:
+      'Nome do time padrão: usado ao criar ou entrar numa liga sem mandar teamName',
+  })
+  defaultTeamName: string | null;
 
   @ApiProperty({ nullable: true, type: String })
   avatarUrl: string | null;
@@ -73,6 +83,15 @@ export class MeDto {
 export class UpdateMeDto {
   @ApiPropertyOptional({ minLength: 1, maxLength: 40 })
   displayName?: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    minLength: 1,
+    maxLength: 30,
+    description: 'Nome do time padrão (null apaga)',
+  })
+  defaultTeamName?: string | null;
 
   @ApiPropertyOptional({ nullable: true, type: String, format: 'uri' })
   avatarUrl?: string | null;

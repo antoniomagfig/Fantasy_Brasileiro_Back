@@ -140,8 +140,10 @@ export class DraftService {
   }
 
   /**
-   * Comissário sorteia (ou re-sorteia) a ordem antes do início. A ordem
-   * fica visível para todos no GET do draft e em teams.draftSlot.
+   * Comissário sorteia a ordem antes do início, uma vez só: depois de
+   * sorteada ela não muda (quem entra vai para o fim, quem sai fecha o
+   * buraco). A ordem fica visível para todos no GET do draft e em
+   * teams.draftSlot.
    */
   async drawOrder(user: AuthUser, leagueId: string): Promise<DraftStateDto> {
     return this.prisma.transaction(async (tx) => {
@@ -150,6 +152,12 @@ export class DraftService {
       const existing = await lockDraft(tx, leagueId);
       if (existing && existing.status !== 'scheduled') {
         throw conflict('DRAFT_ALREADY_STARTED', 'O draft já começou');
+      }
+      if (existing?.orderDrawnAt) {
+        throw conflict(
+          'ORDER_ALREADY_DRAWN',
+          'A ordem do draft já foi sorteada e não pode ser sorteada de novo',
+        );
       }
       const draft = await tx.draft.upsert({
         where: { leagueId },

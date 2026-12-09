@@ -959,6 +959,12 @@ describe('draft ao vivo (banco)', () => {
       expect(ev.map((e) => e.event)).toEqual(['draft_order_drawn']);
       expect(ev[0]!.payload.order).toHaveLength(5);
 
+      // Sorteada uma vez, não sorteia de novo.
+      await drawOrder(leagueId)
+        .expect(409)
+        .expect((r) => expect(r.body.code).toBe('ORDER_ALREADY_DRAWN'));
+      expect((await state(leagueId)).order).toEqual(drawn.order);
+
       // Marcar a data depois do sorteio não sorteia de novo.
       await http
         .put(`/v1/leagues/${leagueId}/draft`)

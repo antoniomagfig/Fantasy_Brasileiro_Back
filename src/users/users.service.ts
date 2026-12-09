@@ -14,6 +14,7 @@ import type {
 export const toProfileDto = (p: Profile): ProfileDto => ({
   id: p.id,
   displayName: p.displayName,
+  defaultTeamName: p.defaultTeamName,
   avatarUrl: p.avatarUrl,
   timezone: p.timezone,
 });
@@ -27,12 +28,33 @@ export class UsersService {
    * perfil; se faltar (conta criada antes da migração), cria aqui.
    */
   async ensureProfile(user: AuthUser): Promise<Profile> {
-    const name = (user.email?.split('@')[0] || 'Jogador').slice(0, 40);
+    const name = (
+      user.signupName ||
+      user.email?.split('@')[0] ||
+      'Jogador'
+    ).slice(0, 40);
     return this.prisma.db.profile.upsert({
       where: { id: user.id },
-      create: { id: user.id, displayName: name },
+      create: {
+        id: user.id,
+        displayName: name,
+        defaultTeamName: user.signupTeamName?.slice(0, 30) ?? null,
+      },
       update: {},
     });
+  }
+
+  /**
+   * Nome do time ao criar ou entrar numa liga sem mandar um: o padrão do
+   * perfil, ou "Time de <nome>".
+   */
+  async teamNameFor(user: AuthUser, requested?: string): Promise<string> {
+    if (requested) return requested;
+    const profile = await this.ensureProfile(user);
+    return (profile.defaultTeamName ?? `Time de ${profile.displayName}`).slice(
+      0,
+      30,
+    );
   }
 
   async me(user: AuthUser): Promise<MeDto> {
@@ -69,6 +91,7 @@ export class UsersService {
       where: { id: user.id },
       data: {
         displayName: body.displayName,
+        defaultTeamName: body.defaultTeamName,
         avatarUrl: body.avatarUrl,
         timezone: body.timezone,
       },

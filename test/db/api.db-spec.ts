@@ -130,6 +130,45 @@ describe('API com banco (Cartola simulado)', () => {
         );
     });
 
+    it('cadastro guarda o nome do time padrão; PATCH muda e apaga', async () => {
+      const { rows } = await db.query<{ id: string }>(
+        `insert into auth.users (id, email, raw_user_meta_data)
+         values (gen_random_uuid(), 'fabi@example.com',
+                 '{"display_name": "Fabi", "team_name": "  Fabi FC  "}')
+         returning id`,
+      );
+      const fabi = { Authorization: `Bearer ${await token(rows[0]!.id)}` };
+      await http
+        .get('/v1/me')
+        .set(fabi)
+        .expect(200)
+        .expect((r) =>
+          expect(r.body.profile).toMatchObject({
+            displayName: 'Fabi',
+            defaultTeamName: 'Fabi FC',
+          }),
+        );
+      await http
+        .patch('/v1/me')
+        .set(fabi)
+        .send({ defaultTeamName: 'x'.repeat(31) })
+        .expect(400);
+      await http
+        .patch('/v1/me')
+        .set(fabi)
+        .send({ defaultTeamName: 'Fabi Futebol Clube' })
+        .expect(200)
+        .expect((r) =>
+          expect(r.body.defaultTeamName).toBe('Fabi Futebol Clube'),
+        );
+      await http
+        .patch('/v1/me')
+        .set(fabi)
+        .send({ defaultTeamName: null })
+        .expect(200)
+        .expect((r) => expect(r.body.defaultTeamName).toBeNull());
+    });
+
     it('token de push: registra, troca de dono e remove', async () => {
       const t = 'ExponentPushToken[abc123]';
       await http
@@ -416,11 +455,16 @@ describe('API com banco (Cartola simulado)', () => {
         .set(as('caio'))
         .send({ inviteCode, teamName: 'Caio' })
         .expect(200);
-      await http
+      // Sem teamName: nome do time padrão do perfil, ou "Time de <nome>".
+      const duda = await http
         .post('/v1/leagues/join')
         .set(as('duda'))
-        .send({ inviteCode, teamName: 'Duda' })
+        .send({ inviteCode })
         .expect(200);
+      const { rows } = await db.query('select name from teams where id = $1', [
+        duda.body.teamId,
+      ]);
+      expect(rows[0].name).toBe('Time de duda');
       await http
         .post('/v1/leagues/join')
         .set(as('edu'))
