@@ -17,6 +17,8 @@ import type {
   RoundsTickResultDto,
 } from './competition.dto.js';
 import { sendCompetitionEvent } from './competition.events.js';
+import { playoffWinner } from './playoffs-rules.js';
+import { freezeLineups, syncPlayoffs } from './playoffs.js';
 
 /** Advisory lock do ciclo das rodadas (o da sincronização é outro). */
 export const ROUNDS_LOCK_KEY = 7_201_002;
@@ -44,6 +46,8 @@ interface LineupRow {
  *   placar dos confrontos. Jogo adiado não pontua.
  * - Fechamento (todos os jogos não adiados terminaram): substituição
  *   automática, confrontos finais, classificação, fa_opens_at e settles_at.
+ *   No mata-mata, empate é decidido pela melhor campanha; o fim de cada
+ *   fase gera a seguinte (ver playoffs.ts).
  * - Correções: até settles_at (fechamento + 48 h), cada importação
  *   recalcula a rodada inteira e a classificação. Depois, settled: nada
  *   recalcula.
@@ -120,18 +124,7 @@ export class RoundsService {
     );
     const leagueIds = [...new Set(matchups.map((m) => m.leagueId))];
 
-    // Cópia congelada: posição e formação daquele momento.
-    await tx.$executeRaw`
-      insert into public.round_lineups
-        (league_id, round_id, team_id, player_id, role, position, formation)
-      select ls.league_id, ${roundId}::uuid, ls.team_id, ls.player_id, ls.role,
-             p.position, t.formation
-        from public.lineup_slots ls
-        join public.teams t on t.id = ls.team_id
-        join public.players p on p.id = ls.player_id
-       where ls.team_id = any(${teamIds}::uuid[])
-         and t.eliminated_at is null
-      on conflict (round_id, team_id, player_id) do nothing`;
+    await freezeLineups(tx, roundId, teamIds);
     await tx.teamRoundScore.createMany({
       data: matchups.flatMap((m) =>
         (m.awayTeamId ? [m.homeTeamId, m.awayTeamId] : [m.homeTeamId]).map(
@@ -357,7 +350,14 @@ export class RoundsService {
       const away = m.awayTeamId
         ? { teamId: m.awayTeamId, points: teamPoints.get(m.awayTeamId)! }
         : null;
-      const winner = final ? matchupWinner(home, away) : null;
+      const winner = !final
+        ? null
+        : m.stage === 'league' || !away
+          ? matchupWinner(home, away)
+          : playoffWinner(
+              { ...home, seed: m.homeSeed ?? 0 },
+              { ...away, seed: m.awaySeed ?? 0 },
+            );
       await tx.matchup.update({
         where: { id: m.id },
         data: {
@@ -377,7 +377,10 @@ export class RoundsService {
       });
     }
 
-    if (final) await recomputeStandings(tx, leagueId);
+    if (final) {
+      await recomputeStandings(tx, leagueId);
+      await syncPlayoffs(tx, leagueId);
+    }
     await sendCompetitionEvent(tx, leagueId, 'scores_updated', {
       round: roundNumber,
       status: final ? 'final' : 'partial',

@@ -11,11 +11,13 @@ import type { Prisma } from '../generated/prisma/client.js';
 import type {
   MatchupDetailDto,
   MatchupDto,
+  PlayoffsDto,
   StandingDto,
   SubDto,
   TeamRoundDto,
 } from './competition.dto.js';
 import { isLeagueMember, loadTeam } from './lineup.service.js';
+import { playoffStages, playoffTeams } from './playoffs-rules.js';
 
 const matchupInclude = {
   round: { select: { number: true } },
@@ -101,6 +103,42 @@ export class CompetitionService {
     return dto;
   }
 
+  /**
+   * Chave do mata-mata: as fases com a rodada de cada uma e os confrontos
+   * já gerados. Antes do fim da fase de liga, as fases vêm vazias.
+   */
+  async playoffs(user: AuthUser, leagueId: string): Promise<PlayoffsDto> {
+    const db = this.prisma.db;
+    await assertMember(db, leagueId, user.id);
+    const league = await db.league.findUniqueOrThrow({
+      where: { id: leagueId },
+      select: { status: true, playoffFormat: true, championTeamId: true },
+    });
+    const [last] = await db.$queryRaw<{ number: number | null }[]>`
+      select max(r.number)::int as number
+        from public.matchups m join public.rounds r on r.id = m.round_id
+       where m.league_id = ${leagueId}::uuid and m.stage = 'league'`;
+    const rows = await db.matchup.findMany({
+      where: { leagueId, stage: { not: 'league' } },
+      include: matchupInclude,
+    });
+    const stages = playoffStages(league.playoffFormat);
+    return {
+      format: league.playoffFormat,
+      teams: playoffTeams(league.playoffFormat),
+      leagueStatus: league.status,
+      championTeamId: league.championTeamId,
+      stages: stages.map((stage, i) => ({
+        stage,
+        round: last?.number ? last.number + 1 + i : null,
+        matchups: rows
+          .filter((m) => m.stage === stage)
+          .sort((a, b) => (a.bracketSlot ?? 0) - (b.bracketSlot ?? 0))
+          .map(toMatchupDto),
+      })),
+    };
+  }
+
   async standings(user: AuthUser, leagueId: string): Promise<StandingDto[]> {
     const db = this.prisma.db;
     await assertMember(db, leagueId, user.id);
@@ -170,14 +208,17 @@ function toMatchupDto(m: MatchupRow): MatchupDto {
       teamId: m.homeTeam.id,
       teamName: m.homeTeam.name,
       points: num(m.homePoints),
+      seed: m.homeSeed,
     },
     away: m.awayTeam
       ? {
           teamId: m.awayTeam.id,
           teamName: m.awayTeam.name,
           points: num(m.awayPoints),
+          seed: m.awaySeed,
         }
       : null,
+    bracketSlot: m.bracketSlot,
     winnerTeamId: m.winnerTeamId,
   };
 }

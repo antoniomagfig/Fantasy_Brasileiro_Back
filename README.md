@@ -156,7 +156,12 @@ Ainda não feito: push "sua vez" (Expo), `prev_season_points` (a sincronização
 - **Classificação.** Pontos (3 por vitória, empate e derrota 0), pontos fantasy somados nos confrontos, confronto direto entre os empatados (vitórias entre eles, em `h2h_rank`) e sorteio fixo pela `tiebreak_seed` da liga. A folga não conta jogo nem pontos.
 - **Realtime.** `round_locked` e `round_closed` no canal `league:{league_id}`; `scores_updated` (placar dos confrontos) no `live:{league_id}`. Saem com `realtime.send` dentro da transação.
 
-Ainda não feito: mata-mata (fim da fase de liga, chave, `eliminated_at`), push de trava e fechamento.
+- **Mata-mata** (`playoffs.ts`, regras puras em `playoffs-rules.ts`). No fechamento da última rodada da fase de liga, a liga vai para `playoffs` e a primeira fase entra na rodada seguinte: top 4 em semifinal (1x4 e 2x3) e final, ou, com `playoff_format = quarters` (8+ times), top 8 em quartas (1x8, 4x5, 3x6, 2x7), semis cruzadas e final. Cada fase é uma rodada; a seguinte é criada no fechamento da anterior. Mandante = melhor campanha; `home_seed`/`away_seed` guardam a posição na fase de liga e `bracket_slot` a posição na chave. Empate: avança o menor seed. Quem fica de fora ou perde recebe `eliminated_at`. Final decidida: `leagues.champion_team_id`, `finished_at` e liga `finished`. `GET /v1/leagues/:id/playoffs` devolve a chave.
+  - *Correções*: a chave é recalculada em toda pontuação final. Se uma correção de scout muda a classificação ou um vencedor e a rodada da fase seguinte ainda não travou, a fase é refeita (e um eliminado pode voltar). Se já travou, a chave fica.
+  - *Elenco por fase*: trocas só em `regular` (propostas pendentes expiram quando a fase de liga acaba); no mata-mata, times vivos dispensam e contratam; eliminados e liga terminada ficam congelados. Triggers em `roster_transactions` e `trades` garantem isso no banco (SQLSTATE 55000, 409 `PHASE_NOT_ALLOWED` na API); `rosterMoveProblem` é a mesma regra para as rotas de free agency e trocas.
+  - *Realtime*: `playoffs_updated` (recarregue a chave) e `league_finished` (`championTeamId`) no canal `league:{league_id}`.
+
+Ainda não feito: push de trava e fechamento.
 
 ### Não testado
 

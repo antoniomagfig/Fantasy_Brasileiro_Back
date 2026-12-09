@@ -242,6 +242,12 @@ export class TeamDto {
 
   @ApiProperty({ description: 'Time do comissário' })
   isCommissioner: boolean;
+
+  @ApiProperty({
+    description:
+      'Fora do mata-mata ou eliminado nele: elenco e escalação congelados',
+  })
+  eliminated: boolean;
 }
 
 export class LeagueDto {
@@ -273,6 +279,14 @@ export class LeagueDto {
 
   @ApiProperty({ type: [TeamDto] })
   teams: TeamDto[];
+
+  @ApiProperty({
+    format: 'uuid',
+    nullable: true,
+    type: String,
+    description: 'Vencedor da final; preenchido quando a liga termina',
+  })
+  championTeamId: string | null;
 
   @ApiProperty()
   createdAt: string;
