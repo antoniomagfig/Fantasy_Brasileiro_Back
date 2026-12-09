@@ -1,4 +1,6 @@
 import { Controller, Get, Query } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { Env } from '../config/env.js';
 import {
   ApiBearerAuth,
   ApiOkResponse,
@@ -31,7 +33,10 @@ import {
 @ApiUnauthorizedResponse({ type: ApiErrorDto })
 @Controller('v1')
 export class SportsController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService<Env, true>,
+  ) {}
 
   @Get('seasons/current')
   @ApiOperation({ summary: 'Temporada atual e próxima rodada aberta' })
@@ -66,6 +71,7 @@ export class SportsController {
             }
           : null,
       serverNow: (row?.now ?? new Date()).toISOString(),
+      replay: this.config.get('SEASON_REPLAY', { infer: true }),
     };
   }
 

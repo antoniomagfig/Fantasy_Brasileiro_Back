@@ -28,4 +28,16 @@ describe('validateEnv', () => {
       /DATA_PROVIDER/,
     );
   });
+
+  it('modo replay vem desligado e nunca liga em produção', () => {
+    expect(validateEnv({}).SEASON_REPLAY).toBe(false);
+    expect(validateEnv({ SEASON_REPLAY: 'true' }).SEASON_REPLAY).toBe(true);
+    expect(() =>
+      validateEnv({ SEASON_REPLAY: 'true', NODE_ENV: 'production' }),
+    ).toThrow(/SEASON_REPLAY/);
+    expect(
+      validateEnv({ SEASON_REPLAY: 'false', NODE_ENV: 'production' })
+        .SEASON_REPLAY,
+    ).toBe(false);
+  });
 });

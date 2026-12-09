@@ -25,7 +25,7 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { AuthUser } from '../auth/auth-user.js';
 import { CurrentUser, Internal } from '../auth/decorators.js';
 import { ApiErrorDto } from '../common/api-error.js';
@@ -38,6 +38,8 @@ import {
   MatchupDto,
   matchupsQuerySchema,
   PlayoffsDto,
+  ReplayAdvanceResultDto,
+  ReplayResetResultDto,
   RoundProcessResultDto,
   RoundsTickResultDto,
   SaveLineupDto,
@@ -48,6 +50,7 @@ import {
 } from './competition.dto.js';
 import { CompetitionService } from './competition.service.js';
 import { LineupService } from './lineup.service.js';
+import { ReplayService } from './replay.service.js';
 import { RoundsService } from './rounds.service.js';
 
 const uuid = new ParseUUIDPipe({ version: '4' });
@@ -257,5 +260,55 @@ export class InternalRoundsController {
     @Param('number', ParseIntPipe, RoundPipe) number: number,
   ): Promise<RoundProcessResultDto> {
     return this.rounds.processRound(number);
+  }
+}
+
+const replayResetSchema = z.strictObject({
+  from: z.coerce.number().int().min(1).max(38).default(1),
+});
+
+/**
+ * Modo replay (SEASON_REPLAY=true, nunca em produção): reabre e joga as
+ * rodadas de uma temporada que já passou. Ver ReplayService.
+ */
+@ApiTags('internal')
+@ApiBearerAuth()
+@Internal()
+@ApiForbiddenResponse({
+  type: ApiErrorDto,
+  description: 'Sem a chave de serviço ou REPLAY_DISABLED',
+})
+@Controller('v1/internal/replay')
+export class InternalReplayController {
+  constructor(private readonly replay: ReplayService) {}
+
+  @Post('reset')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Replay: reabre as rodadas da temporada atual',
+    description:
+      'Só com SEASON_REPLAY=true. As rodadas a partir de `from` voltam a scheduled sem locks_at, então dá para criar liga e fazer o draft. Recusa (409 REPLAY_ROUNDS_PLAYED) se alguma liga já jogou uma delas. Vale para todas as ligas do banco.',
+  })
+  @ApiQuery({ name: 'from', required: false, type: Number, example: 1 })
+  @ApiOkResponse({ type: ReplayResetResultDto })
+  @ApiConflictResponse({ type: ApiErrorDto })
+  reset(
+    @Query(new ZodPipe(replayResetSchema))
+    query: z.infer<typeof replayResetSchema>,
+  ): Promise<ReplayResetResultDto> {
+    return this.replay.reset(query.from);
+  }
+
+  @Post('advance')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Replay: joga a próxima rodada',
+    description:
+      'Só com SEASON_REPLAY=true. Trava a próxima rodada (escalações congeladas, confrontos ao vivo) e, com os jogos terminados no provedor, fecha com os scouts já importados: substituições, classificação e mata-mata. Os scouts vêm de `npm run sync:rounds`.',
+  })
+  @ApiOkResponse({ type: ReplayAdvanceResultDto })
+  @ApiConflictResponse({ type: ApiErrorDto })
+  advance(): Promise<ReplayAdvanceResultDto> {
+    return this.replay.advance();
   }
 }

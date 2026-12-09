@@ -53,6 +53,7 @@ Ver [.env.example](.env.example). São validadas com Zod na subida; valor invál
 | `SYNC_CRON`                 | —                               | sincronização automática (cron com segundos)        |
 | `DRAFT_CLOCK_MS`            | `1000`                          | intervalo do relógio do draft (0 desliga)           |
 | `ROUNDS_CLOCK_MS`           | `30000`                         | relógio das rodadas: trava e fechamento (0 desliga) |
+| `SEASON_REPLAY`             | `false`                         | modo replay, só fora de produção (ver abaixo)       |
 
 Sem `DATABASE_URL` o app sobe (saúde, Swagger e `/data`) e as rotas do banco respondem 503.
 
@@ -123,7 +124,7 @@ Todas as rotas `/v1` pedem `Authorization: Bearer <access token do Supabase>`. O
 - **Dados esportivos**: `GET /v1/seasons/current`, `/v1/clubs`, `/v1/players`, `/v1/scoring/defaults`, `/v1/formations`.
 - **Interno** (Bearer = `SUPABASE_SERVICE_ROLE_KEY`): `POST /v1/internal/sync/catalog` (temporada, 38 rodadas, clubes, jogadores e calendário) e `POST /v1/internal/ingest/rounds/:number` (jogos e scouts da rodada) e `POST /v1/internal/ingest/rounds?from=1&to=38` (várias rodadas, uma de cada vez; sem `to`, vai até a rodada atual). Com `SYNC_CRON`, os dois rodam sozinhos, com advisory lock para só uma instância trabalhar. A gravação é em lote (`createMany` e `unnest`), em transações curtas com um número fixo de consultas por etapa (cerca de 20 para o catálogo inteiro), porque pelo pooler do Supabase cada consulta é uma ida e volta pela rede.
 
-- **Escalação e competição**: `GET/PUT /v1/teams/:id/lineup`, `GET /v1/teams/:id/rounds/:number`, `GET /v1/leagues/:id/schedule`, `GET /v1/leagues/:id/matchups?round=`, `GET /v1/matchups/:id`, `GET /v1/leagues/:id/standings`; interno: `POST /v1/internal/rounds/tick` e `POST /v1/internal/rounds/:number/recompute`. Detalhes na seção "Escalação, pontuação e confrontos".
+- **Escalação e competição**: `GET/PUT /v1/teams/:id/lineup`, `GET /v1/teams/:id/rounds/:number`, `GET /v1/leagues/:id/schedule`, `GET /v1/leagues/:id/matchups?round=`, `GET /v1/matchups/:id`, `GET /v1/leagues/:id/standings`; interno: `POST /v1/internal/rounds/tick` e `POST /v1/internal/rounds/:number/recompute`; modo replay: `POST /v1/internal/replay/reset` e `POST /v1/internal/replay/advance`. Detalhes na seção "Escalação, pontuação e confrontos".
 - **Draft**: `GET/PUT /v1/leagues/:id/draft`, `POST /v1/leagues/:id/draft/start`, `/picks`, `/pause`, `/resume`, `GET/PUT /v1/teams/:id/draft-queue`, `PATCH /v1/teams/:id/auto-draft`. Detalhes na seção abaixo.
 
 Suposições (S) nas ligas: a rodada de início padrão é a primeira ainda aberta; o comissário não sai da própria liga; o repasse gera um código de uso único e quem entra com ele assume o time (o dono atual, se houver, perde o time); quem sai depois do draft deixa o time abandonado em modo automático.
@@ -171,6 +172,24 @@ Ainda não feito: push de trava e fechamento.
 - A validação do JWT pelo JWKS (chaves assimétricas) não foi testada contra um projeto real; os testes usam o modo HS256.
 - A sincronização não rodou contra a API real do Cartola (só com as fixtures).
 - A conexão pelo pooler do Supabase (`?pgbouncer=true`, modo transação) não foi testada.
+
+### Testar fora da temporada (modo replay)
+
+Com a temporada encerrada, todas as rodadas já travaram e criar liga dá 409 `NO_OPEN_ROUND`. O modo replay transforma a temporada atual num calendário simulado, para testar o fluxo inteiro com rodadas passadas e os scouts reais delas. É só para desenvolvimento: desligado por padrão, e a API não sobe com `SEASON_REPLAY=true` e `NODE_ENV=production`. As rodadas são da temporada, não da liga, então o replay vale para todas as ligas do banco: use num banco de desenvolvimento.
+
+1. No `.env`: `SEASON_REPLAY=true` e `SUPABASE_SERVICE_ROLE_KEY` preenchida. Suba a API (`npm run start:dev`).
+2. Catálogo e scouts, se ainda não estão no banco: `POST /v1/internal/sync/catalog` e `npm run sync:rounds -- --from 1 --to 38`. Com o replay ligado, a sincronização não mexe em `locks_at`.
+3. Reabra as rodadas: `POST /v1/internal/replay/reset` (ou `?from=10` para começar da 10). Elas voltam a `scheduled` sem horário de trava, e o app passa a ver a rodada 1 aberta.
+4. No app: crie a liga, chame os amigos (ou contas de teste), faça o draft e escale.
+5. Jogue uma rodada por vez: `POST /v1/internal/replay/advance`. A rodada trava (escalações congeladas, confrontos ao vivo) e, com os jogos já terminados no provedor, fecha com os scouts importados: substituição automática, classificação e, no fim da fase de liga, o mata-mata. Entre uma chamada e outra, a próxima rodada fica aberta para escalar. A resposta traz `warnings` se a rodada não tem scouts.
+
+```bash
+KEY=$(grep ^SUPABASE_SERVICE_ROLE_KEY .env | cut -d= -f2)
+curl -X POST -H "Authorization: Bearer $KEY" localhost:3000/v1/internal/replay/reset
+curl -X POST -H "Authorization: Bearer $KEY" localhost:3000/v1/internal/replay/advance
+```
+
+As duas rotas também estão no Swagger (`/docs`, grupo internal). `GET /v1/seasons/current` devolve `replay: true` para o app mostrar que o calendário é simulado. O `reset` recusa (409 `REPLAY_ROUNDS_PLAYED`) rodadas que alguma liga já jogou: apague essas ligas ou reabra a partir da rodada seguinte. Para voltar ao calendário real, desligue a variável e rode `POST /v1/internal/sync/catalog`: as rodadas reabertas ganham de novo o horário de trava e, como ele já passou, o relógio trava e fecha todas.
 
 ### Carregar os scouts da temporada
 

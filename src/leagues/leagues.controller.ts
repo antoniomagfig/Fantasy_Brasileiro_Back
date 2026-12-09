@@ -76,7 +76,8 @@ export class LeaguesController {
   @ApiBadRequestResponse({ type: ApiErrorDto })
   @ApiConflictResponse({
     type: ApiErrorDto,
-    description: 'SEASON_NOT_SYNCED, ROUNDS_DONT_FIT ou START_ROUND_PASSED',
+    description:
+      'SEASON_NOT_SYNCED, ROUNDS_DONT_FIT, START_ROUND_PASSED ou NO_OPEN_ROUND',
   })
   create(
     @CurrentUser() user: AuthUser,
@@ -129,7 +130,7 @@ export class LeaguesController {
   @ApiConflictResponse({
     type: ApiErrorDto,
     description:
-      'LEAGUE_NOT_IN_SETUP, SIZE_BELOW_TEAMS, ROUNDS_DONT_FIT ou START_ROUND_PASSED',
+      'LEAGUE_NOT_IN_SETUP, SIZE_BELOW_TEAMS, ROUNDS_DONT_FIT, START_ROUND_PASSED ou NO_OPEN_ROUND',
   })
   update(
     @CurrentUser() user: AuthUser,
