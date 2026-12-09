@@ -2,7 +2,7 @@
 
 Backend do fantasy com draft do Brasileirão. NestJS 12 (ESM), Swagger, Vitest e oxlint.
 
-Já tem banco (Supabase com Prisma), login pelo Supabase Auth, perfil, ligas com configuração do comissário e convites, e a sincronização dos dados do provedor. Draft, escalação, confrontos, trocas e free agency vêm na próxima etapa.
+Já tem banco (Supabase com Prisma), login pelo Supabase Auth, perfil, ligas com configuração do comissário e convites, a sincronização dos dados do provedor e o draft ao vivo. Escalação, confrontos, trocas e free agency vêm na próxima etapa.
 
 ## Como rodar
 
@@ -51,6 +51,7 @@ Ver [.env.example](.env.example). São validadas com Zod na subida; valor invál
 | `SUPABASE_JWT_SECRET`       | —                               | só para projetos com o segredo HS256 legado         |
 | `SUPABASE_SERVICE_ROLE_KEY` | —                               | autoriza as rotas `/v1/internal`                    |
 | `SYNC_CRON`                 | —                               | sincronização automática (cron com segundos)        |
+| `DRAFT_CLOCK_MS`            | `1000`                          | intervalo do relógio do draft (0 desliga)           |
 
 Sem `DATABASE_URL` o app sobe (saúde, Swagger e `/data`) e as rotas do banco respondem 503.
 
@@ -121,10 +122,29 @@ Todas as rotas `/v1` pedem `Authorization: Bearer <access token do Supabase>`. O
 - **Dados esportivos**: `GET /v1/seasons/current`, `/v1/clubs`, `/v1/players`, `/v1/scoring/defaults`, `/v1/formations`.
 - **Interno** (Bearer = `SUPABASE_SERVICE_ROLE_KEY`): `POST /v1/internal/sync/catalog` (temporada, 38 rodadas, clubes, jogadores e calendário) e `POST /v1/internal/ingest/rounds/:number` (jogos e scouts da rodada) e `POST /v1/internal/ingest/rounds?from=1&to=38` (várias rodadas, uma de cada vez; sem `to`, vai até a rodada atual). Com `SYNC_CRON`, os dois rodam sozinhos, com advisory lock para só uma instância trabalhar. A gravação é em lote (`createMany` e `unnest`), em transações curtas com um número fixo de consultas por etapa (cerca de 20 para o catálogo inteiro), porque pelo pooler do Supabase cada consulta é uma ida e volta pela rede.
 
+- **Draft**: `GET/PUT /v1/leagues/:id/draft`, `POST /v1/leagues/:id/draft/start`, `/picks`, `/pause`, `/resume`, `GET/PUT /v1/teams/:id/draft-queue`, `PATCH /v1/teams/:id/auto-draft`. Detalhes na seção abaixo.
+
 Suposições (S) nas ligas: a rodada de início padrão é a primeira ainda aberta; o comissário não sai da própria liga; o repasse gera um código de uso único e quem entra com ele assume o time (o dono atual, se houver, perde o time); quem sai depois do draft deixa o time abandonado em modo automático.
+
+## Draft ao vivo (`src/draft`)
+
+Snake com 18 escolhas por time (11 titulares + 7 reservas), de 4 a 12 times, ordem sorteada no início.
+
+- **Agendar e começar.** O comissário marca a data (`PUT .../draft`, `null` desmarca) ou começa na hora (`POST .../draft/start`). Na data marcada, o relógio começa sozinho. Ao começar: sorteio da ordem (Fisher-Yates com `crypto.randomInt`), liga em `drafting` (ninguém mais entra, configuração e pontuação travadas) e `leagues.size` passa a ser o número real de times. Sem 4 times, a data é desmarcada e a sala recebe `draft_start_failed`.
+- **Escolha.** `POST .../draft/picks` com `{ pickNo, playerId }`. Uma transação trava a linha de `drafts` (`for update`) e confere a vez (`pickNo`), o dono do time, o prazo (com 1 s de tolerância), se o jogador está livre (`unique (draft_id, player_id)` como última defesa) e se o elenco ainda fecha uma formação do Cartola com as escolhas que faltam. Reenviar a mesma escolha devolve a gravada (não precisa de `Idempotency-Key`).
+- **Cronômetro.** O prazo da vez fica em `drafts.pick_deadline`, calculado com o relógio do banco. O `DraftClock` roda a cada `DRAFT_CLOCK_MS` e procura prazos vencidos há mais de 1 s (`for update skip locked`, então várias instâncias não pegam a mesma vez). Nada fica em memória: depois de um reinício, a primeira volta encontra a vez vencida, escolhe e dá o tempo inteiro à vez seguinte.
+- **Escolha automática.** Primeiro da fila do time que ainda está livre e cabe numa formação; sem fila, quem tem mais `prev_season_points` (empate: mais jogos, depois nome), deixando lesionado e suspenso por último. Duas automáticas seguidas por tempo esgotado ligam o modo automático do time; escolher pela API desliga. Time em modo automático ou abandonado escolhe cerca de 1 s depois de a vez chegar. Se não sobrar jogador que caiba, o draft pausa.
+- **Pausa.** O comissário pausa (guarda o tempo que sobrava) e retoma (no mínimo 5 s).
+- **Fim.** Na última escolha: `roster_slots` (slot = rodada do draft), `roster_transactions` do tipo `draft`, escalação inicial em `lineup_slots` (a formação do time se der, senão a primeira que fecha; titulares são as escolhas mais altas de cada posição) e a liga vai para `regular`.
+- **Realtime.** Cada mudança publica no canal privado `draft:{league_id}` com `realtime.send`, dentro da mesma transação (evento de transação desfeita não sai). Eventos: `draft_scheduled`, `draft_started`, `draft_start_failed`, `pick_made`, `auto_draft_changed`, `draft_paused`, `draft_resumed`, `draft_finished`. Todo evento leva `version` (sobe 1 a cada evento), `status`, `serverNow` e `currentPick`; o app descarta evento com `version` menor e refaz o `GET` quando a versão pula. A migração `20261208034357_draft` cria uma imitação de `realtime.send` fora do Supabase.
+
+Diferenças do modelo aprovado: os eventos saem de `realtime.send` chamado pela API, não de trigger com `realtime.broadcast_changes` (assim o payload é o evento pronto, um por ação); `drafts.version` é coluna nova; a ordem é sorteada no início do draft, não antes.
+
+Ainda não feito: push "sua vez" (Expo), confrontos da fase de liga no fim do draft, `prev_season_points` (a sincronização ainda não preenche; até lá todos têm 0 e o desempate é por jogos na temporada).
 
 ### Não testado
 
+- O draft só rodou contra o Postgres local: `realtime.send` real do Supabase (dono `supabase_realtime_admin` desde 07/2026; o papel da API precisa ter `EXECUTE`), a entrega dos eventos ao app pelo Realtime e o relógio através do pooler em modo transação não foram testados.
 - Nada foi aplicado num banco do Supabase. As migrações e a RLS foram testadas num Postgres 16 local com as imitações de `auth` e `realtime`, não com os objetos reais do Supabase.
 - A validação do JWT pelo JWKS (chaves assimétricas) não foi testada contra um projeto real; os testes usam o modo HS256.
 - A sincronização não rodou contra a API real do Cartola (só com as fixtures).

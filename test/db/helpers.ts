@@ -81,7 +81,9 @@ export async function seedSports(
   db: pg.Client,
   players = 20,
 ): Promise<Fixture> {
-  const year = 2000 + Math.floor(Math.random() * 99);
+  // Longe de 2026, a temporada que o teste da API importa das fixtures:
+  // cair nela mudaria os clubes e jogadores que aquele teste conta.
+  const year = 2030 + Math.floor(Math.random() * 71);
   const {
     rows: [season],
   } = await db.query<{ id: string }>(

@@ -35,6 +35,11 @@ export const envSchema = z.object({
   SUPABASE_JWT_SECRET: z.string().min(16).optional(),
   /** Chave de serviço: autoriza as rotas /v1/internal (Bearer). */
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
+  /**
+   * Intervalo do relógio do draft (escolha automática e início agendado).
+   * 0 desliga, por exemplo numa instância que só serve leitura.
+   */
+  DRAFT_CLOCK_MS: z.coerce.number().int().min(0).default(1000),
   // Cron da sincronização com o provedor, ex.: "0 0 */6 * * *". Vazio = desligada.
   SYNC_CRON: z.string().min(1).optional(),
 });
