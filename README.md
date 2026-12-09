@@ -53,6 +53,9 @@ Ver [.env.example](.env.example). São validadas com Zod na subida; valor invál
 | `SYNC_CRON`                 | —                               | sincronização automática (cron com segundos)        |
 | `DRAFT_CLOCK_MS`            | `1000`                          | intervalo do relógio do draft (0 desliga)           |
 | `ROUNDS_CLOCK_MS`           | `30000`                         | relógio das rodadas: trava e fechamento (0 desliga) |
+| `PUSH_CLOCK_MS`             | `2000`                          | envio das notificações push (0 desliga o envio)     |
+| `PUSH_LINEUP_REMINDER_MINUTES` | `180`                        | lembrete de escalação antes da trava (0 desliga)    |
+| `EXPO_ACCESS_TOKEN`         | —                               | só com o "enhanced push security" da Expo ligado    |
 | `SEASON_REPLAY`             | `false`                         | modo replay, só fora de produção (ver abaixo)       |
 
 Sem `DATABASE_URL` o app sobe (saúde, Swagger e `/data`) e as rotas do banco respondem 503.
@@ -182,10 +185,24 @@ Regras puras em `roster-rules.ts`; o que é comum às duas (travar times, janela
 - **Visibilidade.** `GET .../trades` e `GET /v1/trades/:id` mostram as propostas do seu time em qualquer estado e as trocas aceitas da liga (igual à RLS de `trades`).
 - **Realtime.** `player_added`, `player_dropped` e `trade_accepted` no canal `league:{league_id}`; `trade_proposed` (para quem recebe), `trade_rejected`, `trade_cancelled` e `trade_accepted` (para o outro lado) no `team:{team_id}`.
 
-Ainda não feito: push (free agency aberta, proposta recebida), `Idempotency-Key` nas rotas de elenco (reenviar uma contratação já feita dá `PLAYER_TAKEN`, sem efeito duplicado).
+Ainda não feito: push de free agency aberta, `Idempotency-Key` nas rotas de elenco (reenviar uma contratação já feita dá `PLAYER_TAKEN`, sem efeito duplicado).
+
+## Notificações push (`src/notifications`)
+
+Pelo Expo Push Service: o backend faz um `POST` em `https://exp.host/--/api/v2/push/send` (até 100 mensagens por requisição) e a Expo repassa para o FCM e o APNs com as credenciais do projeto no EAS. Sem SDK do Firebase.
+
+- **Tokens.** `POST /v1/me/push-tokens` com `{ token, platform }` (um token por aparelho; se outra pessoa logar, muda de dono) e `DELETE /v1/me/push-tokens/:token` no logout.
+- **Fila (`push_outbox`).** O evento grava a notificação na mesma transação (`enqueuePush`), então ela só existe se a ação confirmar, e só para quem tem token. A gravação roda num savepoint: se falhar (por exemplo, migração não aplicada), só ela é desfeita e a ação segue.
+- **Envio (`PushDispatcher`, a cada `PUSH_CLOCK_MS`).** Pega até 100 linhas (`for update skip locked`), manda para todos os aparelhos do usuário fora de qualquer transação e marca `sent_at`. Expo fora: volta para a fila, até 3 tentativas. `DeviceNotRegistered` apaga o token. O que passou de `expires_at` não sai. Linhas com mais de 7 dias são apagadas.
+- **Eventos.**
+  - Sua vez no draft: no início, a cada escolha e na retomada, para o dono do time na vez (time automático não recebe; na virada da cobra, quem acabou de escolher também não). Expira com o prazo da vez. Abre `/liga/{id}/draft`.
+  - Proposta de troca recebida (para quem recebe) e troca aceita (para quem propôs). Abre `/free-agency?liga={id}&aba=trocas`.
+  - Lembrete de escalação: `PUSH_LINEUP_REMINDER_MINUTES` antes de `locks_at`, para o dono de cada time com confronto na rodada (ligas em `regular` ou `playoffs`, time não eliminado), um por usuário mesmo em várias ligas, com o horário no fuso do perfil. `rounds.lineup_reminder_at` garante um só por rodada. No modo replay não há `locks_at`, então não há lembrete.
+- **Não feito.** Recibos da Expo (`getReceipts`): o `DeviceNotRegistered` que só aparece no recibo não apaga o token ainda.
 
 ### Não testado
 
+- Push: só com uma Expo falsa nos testes; nenhum envio real para a Expo nem para um aparelho.
 - Escalação, trava e pontuação só rodaram no Postgres local, com scouts inseridos pelo teste; não com uma rodada real importada do Cartola durante os jogos.
 - O draft só rodou contra o Postgres local: `realtime.send` real do Supabase (dono `supabase_realtime_admin` desde 07/2026; o papel da API precisa ter `EXECUTE`), a entrega dos eventos ao app pelo Realtime e o relógio através do pooler em modo transação não foram testados.
 - Nada foi aplicado num banco do Supabase. As migrações e a RLS foram testadas num Postgres 16 local com as imitações de `auth` e `realtime`, não com os objetos reais do Supabase.

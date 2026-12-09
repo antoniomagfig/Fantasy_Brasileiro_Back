@@ -12,6 +12,7 @@ import { DraftModule } from './draft/draft.module.js';
 import { DatabaseModule } from './database/database.module.js';
 import { HealthController } from './health/health.controller.js';
 import { LeaguesModule } from './leagues/leagues.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
 import { RosterModule } from './roster/roster.module.js';
 import { SportsModule } from './sports/sports.module.js';
 import { UsersModule } from './users/users.module.js';
@@ -33,6 +34,7 @@ import { UsersModule } from './users/users.module.js';
     CompetitionModule,
     RosterModule,
     SportsModule,
+    NotificationsModule,
   ],
   controllers: [HealthController],
   providers: [

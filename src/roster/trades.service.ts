@@ -6,6 +6,11 @@ import { isLeagueMember } from '../competition/lineup.service.js';
 import { PrismaService, type Tx } from '../database/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import {
+  tradeAcceptedPush,
+  tradeReceivedPush,
+} from '../notifications/push-messages.js';
+import { enqueuePush } from '../notifications/push-outbox.js';
+import {
   describeTradeShapeProblem,
   freeSlots,
   tradeShapeProblem,
@@ -36,6 +41,15 @@ const tradeInclude = {
 } satisfies Prisma.TradeInclude;
 
 type TradeRow = Prisma.TradeGetPayload<{ include: typeof tradeInclude }>;
+
+/** Aviso de troca vale por um dia (a proposta expira na trava da rodada). */
+const PUSH_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Nomes dos jogadores da troca que saem do time dado. */
+const playerNames = (trade: TradeRow, fromTeamId: string) =>
+  trade.items
+    .filter((i) => i.fromTeamId === fromTeamId)
+    .map((i) => i.player.name);
 
 type Outcome = { ok: true; trade: TradeDto } | { ok: false; error: ApiError };
 
@@ -190,6 +204,19 @@ export class TradesService {
         tradeId: trade.id,
         proposerTeamId: proposer.id,
       });
+      await enqueuePush(
+        tx,
+        [receiver.ownerId],
+        tradeReceivedPush({
+          leagueId,
+          leagueName: league.name,
+          tradeId: trade.id,
+          proposerTeamName: proposer.name,
+          offered: playerNames(trade, proposer.id),
+          requested: playerNames(trade, receiver.id),
+        }),
+        new Date(Date.now() + PUSH_TTL_MS),
+      );
       return toDto(trade, user.id);
     });
   }
@@ -382,6 +409,19 @@ export class TradesService {
       teamTopic(proposer.id),
       'trade_accepted',
       payload,
+    );
+    await enqueuePush(
+      tx,
+      [proposer.ownerId],
+      tradeAcceptedPush({
+        leagueId: league.id,
+        leagueName: league.name,
+        tradeId,
+        receiverTeamName: receiver.name,
+        incoming: playerNames(trade, receiver.id),
+        outgoing: playerNames(trade, proposer.id),
+      }),
+      new Date(Date.now() + PUSH_TTL_MS),
     );
     return { ok: true, trade: toDto(accepted, user.id) };
   }

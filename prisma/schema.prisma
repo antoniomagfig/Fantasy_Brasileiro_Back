@@ -186,6 +186,15 @@ enum PushPlatform {
   @@map("push_platform")
 }
 
+enum PushKind {
+  draft_turn
+  trade_received
+  trade_accepted
+  lineup_reminder
+
+  @@map("push_kind")
+}
+
 // ---------------------------------------------------------------------------
 // Usuários e infraestrutura
 // ---------------------------------------------------------------------------
@@ -200,6 +209,7 @@ model Profile {
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   pushTokens         PushToken[]
+  pushOutbox         PushOutbox[]
   idempotencyKeys    IdempotencyKey[]
   leaguesAsCommish   League[]
   teams              Team[]
@@ -220,6 +230,33 @@ model PushToken {
 
   @@index([userId])
   @@map("push_tokens")
+}
+
+/// Notificações push a enviar (outbox). Gravadas na mesma transação do
+/// evento (só saem se ela confirmar) e só para quem tem token; o
+/// PushDispatcher envia pela API da Expo fora da transação.
+model PushOutbox {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  kind      PushKind
+  title     String
+  body      String
+  /// Vai no campo data da notificação (o app usa url para abrir a tela).
+  data      Json      @default("{}")
+  /// Depois disso a notificação não faz sentido (vez do draft que passou).
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  /// Quando um envio pegou a linha; vencido, outro envio pode tentar de novo.
+  claimedAt DateTime? @map("claimed_at") @db.Timestamptz(6)
+  attempts  Int       @default(0) @db.SmallInt
+  sentAt    DateTime? @map("sent_at") @db.Timestamptz(6)
+  lastError String?   @map("last_error")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([createdAt])
+  @@map("push_outbox")
 }
 
 /// Resposta guardada das rotas que mudam elenco ou draft (S). Expira em 24 h.
@@ -263,18 +300,20 @@ model Season {
 }
 
 model Round {
-  id        String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  seasonId  String      @map("season_id") @db.Uuid
-  number    Int         @db.SmallInt
-  status    RoundStatus @default(scheduled)
+  id               String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  seasonId         String      @map("season_id") @db.Uuid
+  number           Int         @db.SmallInt
+  status           RoundStatus @default(scheduled)
   /// Início do primeiro jogo não adiado.
-  locksAt   DateTime?   @map("locks_at") @db.Timestamptz(6)
-  closedAt  DateTime?   @map("closed_at") @db.Timestamptz(6)
-  faOpensAt DateTime?   @map("fa_opens_at") @db.Timestamptz(6)
+  locksAt          DateTime?   @map("locks_at") @db.Timestamptz(6)
+  closedAt         DateTime?   @map("closed_at") @db.Timestamptz(6)
+  faOpensAt        DateTime?   @map("fa_opens_at") @db.Timestamptz(6)
   /// Fechamento + 48 h: fim das correções de scout.
-  settlesAt DateTime?   @map("settles_at") @db.Timestamptz(6)
-  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  settlesAt        DateTime?   @map("settles_at") @db.Timestamptz(6)
+  /// Quando o lembrete de escalação (push) desta rodada foi enfileirado.
+  lineupReminderAt DateTime?   @map("lineup_reminder_at") @db.Timestamptz(6)
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   season             Season              @relation(fields: [seasonId], references: [id], onDelete: Cascade)
   matches            Match[]

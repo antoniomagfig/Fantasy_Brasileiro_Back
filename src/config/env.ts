@@ -46,6 +46,20 @@ export const envSchema = z
      * da janela de correção). 0 desliga.
      */
     ROUNDS_CLOCK_MS: z.coerce.number().int().min(0).default(30000),
+    /**
+     * Intervalo do envio de notificações push (fila push_outbox → Expo).
+     * 0 desliga o envio; os eventos continuam enfileirando.
+     */
+    PUSH_CLOCK_MS: z.coerce.number().int().min(0).default(2000),
+    /** Lembrete de escalação: minutos antes da trava da rodada. 0 desliga. */
+    PUSH_LINEUP_REMINDER_MINUTES: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(48 * 60)
+      .default(180),
+    /** Só se o projeto da Expo ligar o "enhanced push security". */
+    EXPO_ACCESS_TOKEN: z.string().min(1).optional(),
     // Cron da sincronização com o provedor, ex.: "0 0 */6 * * *". Vazio = desligada.
     SYNC_CRON: z.string().min(1).optional(),
     /**
