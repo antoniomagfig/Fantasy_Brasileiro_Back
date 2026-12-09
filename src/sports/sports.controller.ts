@@ -10,6 +10,9 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import { ApiError } from '../common/api-error.js';
+import type { AuthUser } from '../auth/auth-user.js';
+import { CurrentUser } from '../auth/decorators.js';
+import type { Prisma } from '../generated/prisma/client.js';
 import { ApiErrorDto } from '../common/api-error.js';
 import { ZodPipe } from '../common/zod.pipe.js';
 import { PrismaService } from '../database/prisma.service.js';
@@ -22,6 +25,20 @@ import {
   playersQuerySchema,
   ScoutTypeDto,
 } from './sports.dto.js';
+
+/** Sempre termina em id para a paginação não repetir nem pular ninguém. */
+const PLAYER_SORT = {
+  name: [{ name: 'asc' }, { id: 'asc' }],
+  prevSeasonPoints: [
+    { prevSeasonPoints: 'desc' },
+    { name: 'asc' },
+    { id: 'asc' },
+  ],
+  gamesPlayed: [{ gamesPlayed: 'desc' }, { name: 'asc' }, { id: 'asc' }],
+} satisfies Record<
+  PlayersQuery['sort'],
+  Prisma.PlayerOrderByWithRelationInput[]
+>;
 
 /**
  * Leitura dos dados esportivos já importados. O app também pode ler estas
@@ -89,11 +106,16 @@ export class SportsController {
       name: c.name,
       shortName: c.shortName,
       slug: c.slug,
+      badgeUrl: c.badgeUrl,
     }));
   }
 
   @Get('players')
-  @ApiOperation({ summary: 'Busca jogadores da temporada atual' })
+  @ApiOperation({
+    summary: 'Busca jogadores da temporada atual (paginado)',
+    description:
+      'Paginação por offset: cada resposta traz no máximo limit jogadores (padrão 50, máximo 200) e total = quantos batem com os filtros. Para listar todos, peça de novo com offset += limit até chegar a total (rolagem infinita). Com availableInLeague, saem os jogadores já escolhidos no draft ou em algum elenco daquela liga, e total passa a contar só os disponíveis.',
+  })
   @ApiQuery({
     name: 'position',
     required: false,
@@ -102,15 +124,55 @@ export class SportsController {
   @ApiQuery({ name: 'clubId', required: false, type: String })
   @ApiQuery({ name: 'q', required: false, description: 'Parte do nome' })
   @ApiQuery({ name: 'includeLeft', required: false, enum: ['true', 'false'] })
-  @ApiQuery({ name: 'limit', required: false, type: Number, example: 50 })
+  @ApiQuery({
+    name: 'availableInLeague',
+    required: false,
+    type: String,
+    description:
+      'Id da liga (só membros): esconde quem já foi escolhido no draft ou está num elenco dela',
+  })
+  @ApiQuery({
+    name: 'sort',
+    required: false,
+    enum: ['name', 'prevSeasonPoints', 'gamesPlayed'],
+    description:
+      'name (padrão, A-Z); prevSeasonPoints e gamesPlayed do maior para o menor',
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    type: Number,
+    example: 50,
+    description: 'Tamanho da página, 1 a 200',
+  })
   @ApiQuery({ name: 'offset', required: false, type: Number, example: 0 })
   @ApiOkResponse({ type: PlayerPageDto })
   async players(
+    @CurrentUser() user: AuthUser,
     @Query(new ZodPipe(playersQuerySchema)) query: PlayersQuery,
   ): Promise<PlayerPageDto> {
     const season = await this.currentSeasonOrThrow();
+    const leagueId = query.availableInLeague;
+    if (leagueId) {
+      const member = await this.prisma.db.league.count({
+        where: {
+          id: leagueId,
+          OR: [
+            { commissionerId: user.id },
+            { teams: { some: { ownerId: user.id } } },
+          ],
+        },
+      });
+      if (member === 0) throw ApiError.notFound('Liga não encontrada');
+    }
     const where = {
       seasonId: season.id,
+      ...(leagueId
+        ? {
+            draftPicks: { none: { leagueId } },
+            rosterSlots: { none: { leagueId } },
+          }
+        : {}),
       position: query.position,
       clubId: query.clubId,
       ...(query.includeLeft ? {} : { status: { not: 'left' as const } }),
@@ -121,8 +183,8 @@ export class SportsController {
     const [items, total] = await Promise.all([
       this.prisma.db.player.findMany({
         where,
-        include: { club: { select: { shortName: true } } },
-        orderBy: [{ name: 'asc' }],
+        include: { club: { select: { shortName: true, badgeUrl: true } } },
+        orderBy: PLAYER_SORT[query.sort],
         take: query.limit,
         skip: query.offset,
       }),
@@ -130,6 +192,8 @@ export class SportsController {
     ]);
     return {
       total,
+      limit: query.limit,
+      offset: query.offset,
       items: items.map((p) => ({
         id: p.id,
         name: p.name,
@@ -138,7 +202,9 @@ export class SportsController {
         status: p.status,
         clubId: p.clubId,
         clubShortName: p.club?.shortName ?? null,
+        clubBadgeUrl: p.club?.badgeUrl ?? null,
         gamesPlayed: p.gamesPlayed,
+        prevSeasonPoints: Number(p.prevSeasonPoints),
       })),
     };
   }

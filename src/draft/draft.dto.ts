@@ -1,6 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { z } from 'zod';
-import { ROSTER_SIZE } from '../leagues/league-rules.js';
+import {
+  DEFAULT_ROSTER_SIZE,
+  MAX_ROSTER_SIZE,
+  MIN_ROSTER_SIZE,
+} from '../leagues/league-rules.js';
 import { MAX_QUEUE, POSITIONS } from './draft-rules.js';
 
 // ---------------------------------------------------------------------------
@@ -19,9 +23,17 @@ export class ScheduleDraftDto {
     nullable: true,
     example: '2026-12-20T20:00:00-03:00',
     description:
-      'Quando o draft começa sozinho. null desmarca (o comissário ainda pode iniciar na mão).',
+      'Horário combinado para o draft, só informativo: o draft não começa sozinho, quem começa é o comissário. null desmarca.',
   })
   scheduledAt: string | null;
+}
+
+export const draftReadySchema = z.strictObject({ ready: z.boolean() });
+export type DraftReadyInput = z.infer<typeof draftReadySchema>;
+
+export class DraftReadyDto {
+  @ApiProperty({ description: 'true = "Estou pronto"; false desfaz' })
+  ready: boolean;
 }
 
 export const makePickSchema = z.strictObject({
@@ -98,11 +110,35 @@ export class DraftOrderItemDto {
   autoDraft: boolean;
 }
 
+export class DraftLobbyTeamDto {
+  @ApiProperty({ format: 'uuid' }) teamId: string;
+  @ApiProperty({ example: 'Os Boleiros' }) teamName: string;
+  @ApiProperty({ format: 'uuid', nullable: true, type: String })
+  ownerId: string | null;
+  @ApiProperty({ nullable: true, type: String, example: 'Antonio' })
+  ownerName: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: Number,
+    description: 'Posição na ordem; nula antes do sorteio',
+  })
+  draftSlot: number | null;
+  @ApiProperty({ description: 'Time do comissário' })
+  isCommissioner: boolean;
+  @ApiProperty({
+    description:
+      'Marcou "Estou pronto". Só informativo: o draft começa na hora marcada ou pelo comissário, com ou sem todos prontos.',
+  })
+  ready: boolean;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  readyAt: string | null;
+}
+
 export class CurrentPickDto {
   @ApiProperty({ example: 13 }) pickNo: number;
   @ApiProperty({
     example: 2,
-    description: `Rodada do draft (1 a ${ROSTER_SIZE})`,
+    description: `Rodada do draft (1 ao tamanho do elenco, ${MIN_ROSTER_SIZE} a ${MAX_ROSTER_SIZE})`,
   })
   round: number;
   @ApiProperty({ format: 'uuid' }) teamId: string;
@@ -125,6 +161,12 @@ export class DraftPickDto {
   @ApiProperty({ enum: POSITIONS }) position: string;
   @ApiProperty({ nullable: true, type: String, example: 'FLA' })
   clubShortName: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Escudo do clube (URL do provedor; só para desenvolvimento)',
+  })
+  clubBadgeUrl: string | null;
   @ApiProperty({ enum: ['user', 'auto'] }) madeBy: 'user' | 'auto';
   @ApiProperty({ format: 'date-time' }) pickedAt: string;
 }
@@ -132,15 +174,35 @@ export class DraftPickDto {
 export class DraftStateDto {
   @ApiProperty({ format: 'uuid' }) leagueId: string;
   @ApiProperty({ enum: DRAFT_STATES }) status: DraftState;
-  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'Horário marcado pelo comissário. Só informativo: o draft não começa sozinho, só quando o comissário manda (POST .../draft/start).',
+  })
   scheduledAt: string | null;
+  @ApiProperty({
+    description:
+      'O horário marcado já passou e o draft ainda espera o comissário começar',
+  })
+  waitingForCommissioner: boolean;
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   startedAt: string | null;
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   finishedAt: string | null;
   @ApiProperty({ example: 30 }) pickSeconds: number;
-  @ApiProperty({ example: ROSTER_SIZE }) rosterSize: number;
-  @ApiProperty({ example: 180, description: 'times × 18 (0 antes do início)' })
+  @ApiProperty({
+    example: DEFAULT_ROSTER_SIZE,
+    minimum: MIN_ROSTER_SIZE,
+    maximum: MAX_ROSTER_SIZE,
+    description: 'Escolhas por time = tamanho do elenco da liga',
+  })
+  rosterSize: number;
+  @ApiProperty({
+    example: 180,
+    description: 'times × rosterSize (0 antes do início)',
+  })
   totalPicks: number;
   @ApiProperty({ type: CurrentPickDto, nullable: true })
   currentPick: CurrentPickDto | null;
@@ -156,10 +218,25 @@ export class DraftStateDto {
   })
   serverNow: string;
   @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'Quando a ordem foi sorteada (pelo comissário, ao marcar a data ou no início); nulo = ainda não sorteada',
+  })
+  orderDrawnAt: string | null;
+  @ApiProperty({
     type: [DraftOrderItemDto],
-    description: 'Ordem sorteada; vazia antes do início',
+    description:
+      'Ordem sorteada (slot 1 a N; snake: rodadas pares voltam do N ao 1). Aparece desde o sorteio, antes do início; vazia enquanto não houver sorteio. Time que entra depois do sorteio vai para o fim; não muda depois do início.',
   })
   order: DraftOrderItemDto[];
+  @ApiProperty({
+    type: [DraftLobbyTeamDto],
+    description:
+      'Sala de espera: todos os times da liga (mesmo antes do sorteio), na ordem do draft quando houver, com o "Estou pronto". Quem está online não fica no servidor: o app usa Presence do Supabase Realtime no canal draft:{league_id} (track com o teamId).',
+  })
+  teams: DraftLobbyTeamDto[];
   @ApiProperty({ type: [DraftPickDto] }) picks: DraftPickDto[];
 }
 
@@ -170,6 +247,12 @@ export class QueueItemDto {
   @ApiProperty({ enum: POSITIONS }) position: string;
   @ApiProperty({ nullable: true, type: String, example: 'FLA' })
   clubShortName: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description: 'Escudo do clube (URL do provedor; só para desenvolvimento)',
+  })
+  clubBadgeUrl: string | null;
 }
 
 export class DraftQueueDto {
@@ -187,9 +270,10 @@ export class AutoDraftResultDto {
 export class DraftEventDocDto {
   @ApiProperty({
     enum: [
+      'draft_order_drawn',
       'draft_scheduled',
+      'draft_ready_changed',
       'draft_started',
-      'draft_start_failed',
       'pick_made',
       'auto_draft_changed',
       'draft_paused',

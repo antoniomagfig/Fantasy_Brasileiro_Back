@@ -277,7 +277,11 @@ describe('API com banco (Cartola simulado)', () => {
         .get('/v1/clubs')
         .set(as('ana'))
         .expect(200)
-        .expect((r) => expect(r.body).toHaveLength(3));
+        .expect((r) => {
+          expect(r.body).toHaveLength(3);
+          // Escudo no maior tamanho do Cartola.
+          expect(r.body[0].badgeUrl).toBe('https://s3.glbimg.com/escudo60.png');
+        });
       await http
         .get('/v1/players?position=MEI')
         .set(as('ana'))
@@ -287,6 +291,7 @@ describe('API com banco (Cartola simulado)', () => {
           expect(r.body.items[0]).toMatchObject({
             name: 'Alan Franco',
             position: 'MEI',
+            clubBadgeUrl: 'https://s3.glbimg.com/escudo60.png',
           });
         });
       await http

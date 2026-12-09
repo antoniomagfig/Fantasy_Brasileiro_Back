@@ -62,6 +62,7 @@ export class VolumeProvider implements FootballDataProvider {
         name: `Clube ${i}`,
         abbreviation: `C${i}`,
         slug: `clube-${i}`,
+        badgeUrl: null,
       })),
     );
   }

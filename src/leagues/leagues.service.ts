@@ -6,7 +6,9 @@ import { PrismaService, type Tx } from '../database/prisma.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import type { League, Profile, Team } from '../generated/prisma/client.js';
 import { UsersService } from '../users/users.service.js';
+import { settleOrder } from '../draft/draft-order.js';
 import {
+  benchSize,
   checkSettings,
   defaultStartRound,
   generateInviteCode,
@@ -100,7 +102,7 @@ export class LeaguesService {
             startRound: settings.startRound,
             playoffFormat: settings.playoffFormat,
             pickSeconds: settings.pickSeconds,
-            faAddsPerRound: settings.faAddsPerRound,
+            rosterSize: settings.rosterSize,
             inviteCode,
             tiebreakSeed: randomInt(2 ** 31 - 1),
           },
@@ -131,7 +133,7 @@ export class LeaguesService {
         startRound: input.startRound ?? league.startRound,
         playoffFormat: input.playoffFormat ?? league.playoffFormat,
         pickSeconds: input.pickSeconds ?? league.pickSeconds,
-        faAddsPerRound: input.faAddsPerRound ?? league.faAddsPerRound,
+        rosterSize: input.rosterSize ?? league.rosterSize,
       };
       const teams = await tx.team.count({ where: { leagueId } });
       if (settings.size < teams) {
@@ -268,6 +270,8 @@ export class LeaguesService {
       }
       if (league.status === 'setup') {
         await tx.team.delete({ where: { id: teamId } });
+        // Ordem já sorteada: fecha o buraco de quem saiu.
+        await settleOrder(tx, leagueId);
         return;
       }
       if (!isOwner) {
@@ -372,6 +376,8 @@ export class LeaguesService {
     const team = await tx.team.create({
       data: { leagueId, ownerId: user.id, name: input.teamName },
     });
+    // Ordem já sorteada: quem chega vai para o fim.
+    await settleOrder(tx, leagueId);
     return { leagueId, teamId: team.id, tookOver: false };
   }
 
@@ -558,7 +564,8 @@ function toLeagueDto(l: LeagueWithTeams, userId: string): LeagueDto {
       leaguePhaseRounds: leaguePhaseRounds(l.size),
       playoffFormat: l.playoffFormat,
       pickSeconds: l.pickSeconds,
-      faAddsPerRound: l.faAddsPerRound,
+      rosterSize: l.rosterSize,
+      benchSize: benchSize(l.rosterSize),
     },
     teams: l.teams.map((t) => toTeamDto(t, l.commissionerId, userId)),
     championTeamId: l.championTeamId,

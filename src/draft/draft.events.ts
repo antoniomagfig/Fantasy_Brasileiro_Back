@@ -2,9 +2,10 @@ import { Injectable } from '@nestjs/common';
 import type { Tx } from '../database/prisma.service.js';
 
 export const DRAFT_EVENTS = [
+  'draft_order_drawn',
   'draft_scheduled',
+  'draft_ready_changed',
   'draft_started',
-  'draft_start_failed',
   'pick_made',
   'auto_draft_changed',
   'draft_paused',

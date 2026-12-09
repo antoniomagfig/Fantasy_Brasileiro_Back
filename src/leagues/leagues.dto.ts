@@ -1,14 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
-  DEFAULT_FA_ADDS_PER_ROUND,
   DEFAULT_PICK_SECONDS,
+  DEFAULT_ROSTER_SIZE,
   DEFAULT_TEAMS,
   isValidScoutPoints,
-  MAX_FA_ADDS_PER_ROUND,
   MAX_PICK_SECONDS,
+  MAX_ROSTER_SIZE,
   MAX_TEAMS,
   MIN_PICK_SECONDS,
+  MIN_ROSTER_SIZE,
   MIN_TEAMS,
   ROUNDS_PER_SEASON,
 } from './league-rules.js';
@@ -24,7 +25,7 @@ const settingsFields = {
   startRound: z.number().int().min(1).max(ROUNDS_PER_SEASON),
   playoffFormat: z.enum(['semi', 'quarters']),
   pickSeconds: z.number().int().min(MIN_PICK_SECONDS).max(MAX_PICK_SECONDS),
-  faAddsPerRound: z.number().int().min(0).max(MAX_FA_ADDS_PER_ROUND),
+  rosterSize: z.number().int().min(MIN_ROSTER_SIZE).max(MAX_ROSTER_SIZE),
 };
 
 export const createLeagueSchema = z.strictObject({
@@ -34,9 +35,7 @@ export const createLeagueSchema = z.strictObject({
   startRound: settingsFields.startRound.optional(),
   playoffFormat: settingsFields.playoffFormat.default('semi'),
   pickSeconds: settingsFields.pickSeconds.default(DEFAULT_PICK_SECONDS),
-  faAddsPerRound: settingsFields.faAddsPerRound.default(
-    DEFAULT_FA_ADDS_PER_ROUND,
-  ),
+  rosterSize: settingsFields.rosterSize.default(DEFAULT_ROSTER_SIZE),
 });
 export type CreateLeagueInput = z.infer<typeof createLeagueSchema>;
 
@@ -47,7 +46,7 @@ export const updateLeagueSchema = z
     startRound: settingsFields.startRound.optional(),
     playoffFormat: settingsFields.playoffFormat.optional(),
     pickSeconds: settingsFields.pickSeconds.optional(),
-    faAddsPerRound: settingsFields.faAddsPerRound.optional(),
+    rosterSize: settingsFields.rosterSize.optional(),
   })
   .refine((v) => Object.keys(v).length > 0, 'envie ao menos um campo');
 export type UpdateLeagueInput = z.infer<typeof updateLeagueSchema>;
@@ -120,12 +119,13 @@ export class CreateLeagueDto {
   pickSeconds?: number;
 
   @ApiPropertyOptional({
-    minimum: 0,
-    maximum: MAX_FA_ADDS_PER_ROUND,
-    default: DEFAULT_FA_ADDS_PER_ROUND,
-    description: 'Contratações de free agency por rodada',
+    minimum: MIN_ROSTER_SIZE,
+    maximum: MAX_ROSTER_SIZE,
+    default: DEFAULT_ROSTER_SIZE,
+    description:
+      'Jogadores no elenco: 11 titulares + 4 a 7 reservas. É o número de escolhas de cada time no draft e o teto do elenco na free agency (contratações sem limite por rodada). Só muda antes do draft.',
   })
-  faAddsPerRound?: number;
+  rosterSize?: number;
 }
 
 export class UpdateLeagueDto {
@@ -144,8 +144,13 @@ export class UpdateLeagueDto {
   @ApiPropertyOptional({ minimum: MIN_PICK_SECONDS, maximum: MAX_PICK_SECONDS })
   pickSeconds?: number;
 
-  @ApiPropertyOptional({ minimum: 0, maximum: MAX_FA_ADDS_PER_ROUND })
-  faAddsPerRound?: number;
+  @ApiPropertyOptional({
+    minimum: MIN_ROSTER_SIZE,
+    maximum: MAX_ROSTER_SIZE,
+    description:
+      'Jogadores no elenco: 11 titulares + 4 a 7 reservas. É o número de escolhas de cada time no draft e o teto do elenco na free agency (contratações sem limite por rodada). Só muda antes do draft.',
+  })
+  rosterSize?: number;
 }
 
 export class ScoringValueDto {
@@ -208,8 +213,17 @@ export class LeagueSettingsDto {
   @ApiProperty({ example: 30 })
   pickSeconds: number;
 
-  @ApiProperty({ example: 3 })
-  faAddsPerRound: number;
+  @ApiProperty({
+    minimum: MIN_ROSTER_SIZE,
+    maximum: MAX_ROSTER_SIZE,
+    example: 18,
+    description:
+      'Jogadores no elenco (11 titulares + reservas) e escolhas por time no draft',
+  })
+  rosterSize: number;
+
+  @ApiProperty({ example: 7, description: 'Reservas: rosterSize - 11' })
+  benchSize: number;
 }
 
 export class TeamDto {
@@ -233,7 +247,8 @@ export class TeamDto {
   @ApiProperty({
     nullable: true,
     type: Number,
-    description: 'Posição sorteada no draft',
+    description:
+      'Posição na ordem do draft; preenchida desde o sorteio, que pode ser antes do início',
   })
   draftSlot: number | null;
 

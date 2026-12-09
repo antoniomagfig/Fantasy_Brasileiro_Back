@@ -294,6 +294,9 @@ model Club {
   name      String
   shortName String   @map("short_name")
   slug      String?
+  /// Escudo do clube (URL do provedor). Só para desenvolvimento: marca de
+  /// terceiros, sem licença para uso comercial.
+  badgeUrl  String?  @map("badge_url")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -456,7 +459,9 @@ model League {
   startRound     Int           @map("start_round") @db.SmallInt
   playoffFormat  PlayoffFormat @default(semi) @map("playoff_format")
   pickSeconds    Int           @default(30) @map("pick_seconds") @db.SmallInt
-  faAddsPerRound Int           @default(3) @map("fa_adds_per_round") @db.SmallInt
+  /// Elenco: 11 titulares + 4 a 7 reservas (15 a 18). Vale para o número
+  /// de escolhas do draft e para o teto do elenco na free agency.
+  rosterSize     Int           @default(18) @map("roster_size") @db.SmallInt
   inviteCode     String        @unique @map("invite_code")
   /// Semente do sorteio, 4º critério de desempate (S). Gerada pela API.
   tiebreakSeed   Int           @map("tiebreak_seed")
@@ -502,6 +507,9 @@ model Team {
   name          String
   draftSlot     Int?      @map("draft_slot") @db.SmallInt
   autoDraft     Boolean   @default(false) @map("auto_draft")
+  /// "Estou pronto" na sala de espera do draft. Só informativo: o draft
+  /// começa na hora marcada ou pelo comissário, pronto ou não.
+  draftReadyAt  DateTime? @map("draft_ready_at") @db.Timestamptz(6)
   formation     Formation @default(F433)
   eliminatedAt  DateTime? @map("eliminated_at") @db.Timestamptz(6)
   lineupVersion Int       @default(0) @map("lineup_version")
@@ -553,7 +561,9 @@ model Draft {
   /// Sobe a cada mudança do draft; vai em todo evento do Realtime para o app
   /// descartar evento velho e perceber buraco.
   version           Int         @default(0)
-  /// times × 18
+  /// Quando a ordem (teams.draft_slot) foi sorteada; nulo = ainda não.
+  orderDrawnAt      DateTime?   @map("order_drawn_at") @db.Timestamptz(6)
+  /// times × tamanho do elenco
   totalPicks        Int         @map("total_picks")
   createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)

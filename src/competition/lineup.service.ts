@@ -232,6 +232,7 @@ async function readLineup(
     name: s.rosterSlot.player.name,
     position: s.rosterSlot.player.position,
     clubShortName: s.rosterSlot.player.club?.shortName ?? null,
+    clubBadgeUrl: s.rosterSlot.player.club?.badgeUrl ?? null,
     status: s.rosterSlot.player.status,
   });
   return {

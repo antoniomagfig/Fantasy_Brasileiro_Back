@@ -27,16 +27,18 @@ describe('ordem snake', () => {
     expect(slotForPick(21, 10)).toBe(1);
   });
 
-  it('cada time escolhe 18 vezes, uma por rodada', () => {
-    for (const n of [4, 7, 12]) {
-      const perSlot = new Map<number, number[]>();
-      for (let p = 1; p <= totalPicks(n); p++) {
-        const slot = slotForPick(p, n);
-        perSlot.set(slot, [...(perSlot.get(slot) ?? []), draftRound(p, n)]);
-      }
-      expect(perSlot.size).toBe(n);
-      for (const rounds of perSlot.values()) {
-        expect(rounds).toEqual(Array.from({ length: 18 }, (_, i) => i + 1));
+  it('cada time escolhe rosterSize vezes (15 a 18), uma por rodada', () => {
+    for (const size of [15, 16, 17, 18]) {
+      for (const n of [4, 7, 12]) {
+        const perSlot = new Map<number, number[]>();
+        for (let p = 1; p <= totalPicks(n, size); p++) {
+          const slot = slotForPick(p, n);
+          perSlot.set(slot, [...(perSlot.get(slot) ?? []), draftRound(p, n)]);
+        }
+        expect(perSlot.size).toBe(n);
+        for (const rounds of perSlot.values()) {
+          expect(rounds).toEqual(Array.from({ length: size }, (_, i) => i + 1));
+        }
       }
     }
   });
@@ -94,14 +96,23 @@ describe('formação ainda possível', () => {
 
   it('elenco completo não escolhe mais', () => {
     expect(allowedPositions({ ...emptyCounts(), MEI: 18 }, 18)).toEqual([]);
+    expect(allowedPositions({ ...emptyCounts(), MEI: 15 }, 15, 15)).toEqual([]);
+  });
+
+  it('elenco de 15 tem menos folga: sem goleiro na 15ª, só goleiro', () => {
+    const counts = { ...emptyCounts(), ZAG: 4, LAT: 2, MEI: 4, ATA: 4 };
+    expect(allowedPositions(counts, 14, 15)).toEqual(['GOL']);
+    // O mesmo elenco num draft de 18 ainda tem 4 escolhas de folga.
+    expect(allowedPositions(counts, 14, 18)).toEqual(POSITIONS);
   });
 
   it('qualquer sequência aceita pela regra fecha uma formação', () => {
     // Escolhe posições ao acaso entre as permitidas, 500 elencos.
     for (let run = 0; run < 500; run++) {
+      const size = 15 + (run % 4);
       const picked: Position[] = [];
-      for (let i = 0; i < 18; i++) {
-        const allowed = allowedPositions(countPositions(picked), i);
+      for (let i = 0; i < size; i++) {
+        const allowed = allowedPositions(countPositions(picked), i, size);
         expect(allowed.length).toBeGreaterThan(0);
         picked.push(allowed[Math.floor(Math.random() * allowed.length)]!);
       }

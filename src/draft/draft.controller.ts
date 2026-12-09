@@ -35,6 +35,9 @@ import {
   DraftEventDocDto,
   DraftPickDto,
   DraftQueueDto,
+  DraftReadyDto,
+  type DraftReadyInput,
+  draftReadySchema,
   DraftStateDto,
   MakePickDto,
   type MakePickInput,
@@ -50,7 +53,7 @@ import { DraftService } from './draft.service.js';
 
 const uuid = new ParseUUIDPipe({ version: '4' });
 
-const REALTIME = `Eventos no canal privado do Supabase Realtime \`draft:{league_id}\` (broadcast; só membros da liga escutam): draft_scheduled, draft_started, draft_start_failed, pick_made, auto_draft_changed, draft_paused, draft_resumed, draft_finished. Todo evento leva leagueId, version (sobe a cada mudança), status, serverNow e currentPick. O app ignora evento com version menor que a que já tem e refaz o GET quando a version pula.`;
+const REALTIME = `Eventos no canal privado do Supabase Realtime \`draft:{league_id}\` (broadcast; só membros da liga escutam): draft_order_drawn, draft_scheduled, draft_ready_changed, draft_started, pick_made, auto_draft_changed, draft_paused, draft_resumed, draft_finished. Todo evento leva leagueId, version (sobe a cada mudança), status, serverNow e currentPick. O app ignora evento com version menor que a que já tem e refaz o GET quando a version pula.`;
 
 @ApiTags('draft')
 @ApiBearerAuth()
@@ -67,7 +70,7 @@ export class DraftController {
   @Get()
   @ApiOperation({
     summary: 'Estado do draft',
-    description: `Ordem sorteada, escolha da vez com o prazo (hora do servidor), serverNow para corrigir o cronômetro e todas as escolhas feitas. Antes de marcar, status = not_scheduled. ${REALTIME}`,
+    description: `Ordem sorteada (já aparece antes do início, assim que houver sorteio), escolha da vez com o prazo (hora do servidor), serverNow para corrigir o cronômetro e todas as escolhas feitas. Antes de marcar, status = not_scheduled. ${REALTIME}`,
   })
   @ApiOkResponse({ type: DraftStateDto })
   state(
@@ -79,9 +82,9 @@ export class DraftController {
 
   @Put()
   @ApiOperation({
-    summary: 'Comissário marca, remarca ou desmarca o draft',
+    summary: 'Comissário marca, remarca ou desmarca o horário do draft',
     description:
-      'Na hora marcada o servidor começa sozinho e sorteia a ordem. Se a liga não tiver times suficientes, a data é desmarcada e a sala recebe draft_start_failed.',
+      'O horário é só informativo, para todos combinarem: o draft não começa sozinho. Quem começa é o comissário (POST .../draft/start), para ninguém que se atrase sair prejudicado. Depois do horário, o estado do draft traz waitingForCommissioner = true até o comissário começar. Marcar uma data sorteia a ordem, se ela ainda não foi sorteada, para todos verem antes do início (evento draft_order_drawn).',
   })
   @ApiBody({ type: ScheduleDraftDto })
   @ApiOkResponse({ type: DraftStateDto })
@@ -99,12 +102,32 @@ export class DraftController {
     return this.draft.schedule(user, id, body);
   }
 
+  @Post('order')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Comissário sorteia a ordem do draft antes do início',
+    description:
+      'Sorteia (ou re-sorteia) a ordem de todos os times. Só antes de o draft começar; depois ela não muda. A ordem aparece em order e orderDrawnAt do estado do draft, em teams[].draftSlot da liga e no evento draft_order_drawn. Time que entrar depois vai para o fim da ordem; time que sair fecha o buraco. Com a ordem sorteada, cada um pode montar a fila de favoritos (PUT /v1/teams/{id}/draft-queue) sabendo quando escolhe.',
+  })
+  @ApiOkResponse({ type: DraftStateDto })
+  @ApiForbiddenResponse({ type: ApiErrorDto })
+  @ApiConflictResponse({
+    type: ApiErrorDto,
+    description: 'DRAFT_ALREADY_STARTED',
+  })
+  drawOrder(
+    @CurrentUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+  ): Promise<DraftStateDto> {
+    return this.draft.drawOrder(user, id);
+  }
+
   @Post('start')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Comissário começa o draft agora',
+    summary: 'Comissário começa o draft (o único jeito de começar)',
     description:
-      'Sorteia a ordem (snake), fecha a liga para novos times, ajusta o tamanho ao número real de times e abre a primeira vez.',
+      'Usa a ordem já sorteada (ou sorteia agora, se ninguém sorteou), em snake; fecha a liga para novos times, ajusta o tamanho ao número real de times e abre a primeira vez. Cada time faz rosterSize escolhas (tamanho do elenco da liga, 15 a 18).',
   })
   @ApiOkResponse({ type: DraftStateDto })
   @ApiForbiddenResponse({ type: ApiErrorDto })
@@ -197,7 +220,7 @@ export class DraftTeamsController {
   @ApiOperation({
     summary: 'Fila de preferência do draft (só o dono)',
     description:
-      'Usada na escolha automática. Jogadores escolhidos por qualquer time saem da fila na hora.',
+      'Favoritos em ordem de preferência, usados em toda escolha automática (modo automático ou tempo esgotado). Dá para montar antes do draft começar. Jogadores escolhidos por qualquer time saem da fila na hora.',
   })
   @ApiOkResponse({ type: DraftQueueDto })
   queue(
@@ -225,11 +248,31 @@ export class DraftTeamsController {
     return this.draft.replaceQueue(user, id, body);
   }
 
+  @Put('draft-ready')
+  @ApiOperation({
+    summary: '"Estou pronto" na sala de espera do draft (só o dono)',
+    description:
+      'Só informativo: o comissário vê quem está pronto em teams[] do estado do draft, mas o draft começa na hora marcada ou quando o comissário manda, com ou sem todos prontos. Só antes do início. A sala recebe draft_ready_changed {teamId, ready, readyAt}. Quem está online fica no app, com Presence do Supabase Realtime no canal draft:{league_id}.',
+  })
+  @ApiBody({ type: DraftReadyDto })
+  @ApiOkResponse({ type: DraftStateDto })
+  @ApiConflictResponse({
+    type: ApiErrorDto,
+    description: 'DRAFT_ALREADY_STARTED',
+  })
+  setReady(
+    @CurrentUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+    @Body(new ZodPipe(draftReadySchema)) body: DraftReadyInput,
+  ): Promise<DraftStateDto> {
+    return this.draft.setReady(user, id, body.ready);
+  }
+
   @Patch('auto-draft')
   @ApiOperation({
     summary: 'Liga ou desliga o modo automático',
     description:
-      'Ligado na sua vez, a escolha automática sai em cerca de 1 s. O modo liga sozinho depois de 2 escolhas seguidas por tempo esgotado.',
+      'Ligado: na sua vez o servidor escolhe por você em cerca de 1 s, sem esperar o cronômetro. Desligado: você tem pickSeconds para escolher; se o tempo acabar, o servidor escolhe do mesmo jeito (escolha automática por tempo esgotado), e o draft nunca para esperando ninguém. Nos dois casos a escolha automática pega o primeiro da sua fila (draft-queue) que ainda está livre e cabe numa formação; sem fila, o melhor disponível pela pontuação da temporada anterior (lesionado ou suspenso por último). Depois de 2 escolhas seguidas por tempo esgotado o modo liga sozinho, e sai quando você escolhe ou desliga.',
   })
   @ApiBody({ type: AutoDraftDto })
   @ApiOkResponse({ type: AutoDraftResultDto })

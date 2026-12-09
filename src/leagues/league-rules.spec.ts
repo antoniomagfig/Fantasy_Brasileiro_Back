@@ -34,7 +34,7 @@ describe('checkSettings', () => {
     startRound: 10,
     playoffFormat: 'semi' as const,
     pickSeconds: 30,
-    faAddsPerRound: 3,
+    rosterSize: 18,
   };
 
   it('aceita a configuração padrão', () => {

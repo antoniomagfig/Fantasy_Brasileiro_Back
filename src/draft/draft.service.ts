@@ -9,7 +9,8 @@ import {
   type League,
   type Team,
 } from '../generated/prisma/client.js';
-import { MIN_TEAMS, ROSTER_SIZE } from '../leagues/league-rules.js';
+import { MIN_TEAMS } from '../leagues/league-rules.js';
+import { drawOrder, settleOrder } from './draft-order.js';
 import {
   allowedPositions,
   AUTO_PICKS_TO_AUTODRAFT,
@@ -22,7 +23,6 @@ import {
   MIN_RESUME_MS,
   PICK_GRACE_MS,
   type Position,
-  shuffle,
   slotForPick,
   totalPicks,
 } from './draft-rules.js';
@@ -111,16 +111,20 @@ export class DraftService {
           'A data do draft precisa estar no futuro',
         );
       }
-      const saved = await tx.draft.upsert({
+      let saved = await tx.draft.upsert({
         where: { leagueId },
         create: {
           leagueId,
           scheduledAt,
           // Provisório: o total certo sai do número de times no início.
-          totalPicks: totalPicks(league.size),
+          totalPicks: totalPicks(league.size, league.rosterSize),
         },
         update: { scheduledAt },
       });
+      if (scheduledAt && !saved.orderDrawnAt) {
+        // Marcar a data sorteia a ordem, para todos verem antes do início.
+        saved = await this.drawLocked(tx, league, saved);
+      }
       await this.emit(
         tx,
         { league, draft: saved, teams: [] },
@@ -133,12 +137,37 @@ export class DraftService {
     });
   }
 
+  /**
+   * Comissário sorteia (ou re-sorteia) a ordem antes do início. A ordem
+   * fica visível para todos no GET do draft e em teams.draftSlot.
+   */
+  async drawOrder(user: AuthUser, leagueId: string): Promise<DraftStateDto> {
+    return this.prisma.transaction(async (tx) => {
+      const league = await this.lockLeagueForCommissioner(tx, user, leagueId);
+      assertCanStart(league);
+      const existing = await lockDraft(tx, leagueId);
+      if (existing && existing.status !== 'scheduled') {
+        throw conflict('DRAFT_ALREADY_STARTED', 'O draft já começou');
+      }
+      const draft = await tx.draft.upsert({
+        where: { leagueId },
+        create: {
+          leagueId,
+          totalPicks: totalPicks(league.size, league.rosterSize),
+        },
+        update: {},
+      });
+      await this.drawLocked(tx, league, draft);
+      return readState(tx, league);
+    });
+  }
+
   /** Comissário começa o draft agora (com ou sem data marcada). */
   async start(user: AuthUser, leagueId: string): Promise<DraftStateDto> {
     return this.prisma.transaction(async (tx) => {
       const league = await this.lockLeagueForCommissioner(tx, user, leagueId);
       const problem = await startProblem(tx, league);
-      if (problem) throw problem.error;
+      if (problem) throw problem;
       await this.startLocked(tx, league);
       return readState(
         tx,
@@ -255,9 +284,11 @@ export class DraftService {
 
       const mine = await teamPositions(tx, draft.id, team.id);
       if (
-        !allowedPositions(countPositions(mine), mine.length).includes(
-          player.position,
-        )
+        !allowedPositions(
+          countPositions(mine),
+          mine.length,
+          league.rosterSize,
+        ).includes(player.position)
       ) {
         throw conflict(
           'FORMATION_IMPOSSIBLE',
@@ -331,6 +362,49 @@ export class DraftService {
     });
   }
 
+  /**
+   * "Estou pronto" na sala de espera. Só informativo: não muda quando o
+   * draft começa. Só o dono, e só antes do início.
+   */
+  async setReady(
+    user: AuthUser,
+    teamId: string,
+    ready: boolean,
+  ): Promise<DraftStateDto> {
+    return this.prisma.transaction(async (tx) => {
+      const found = await this.ownTeam(tx, user, teamId);
+      await tx.$queryRaw`select id from public.leagues where id = ${found.leagueId}::uuid for update`;
+      const league = await tx.league.findUniqueOrThrow({
+        where: { id: found.leagueId },
+      });
+      assertCanStart(league);
+      const existing = await lockDraft(tx, league.id);
+      if (existing && existing.status !== 'scheduled') {
+        throw conflict('DRAFT_ALREADY_STARTED', 'O draft já começou');
+      }
+      // O evento sobe drafts.version: cria a linha se o draft não foi marcado.
+      const draft =
+        existing ??
+        (await tx.draft.create({
+          data: {
+            leagueId: league.id,
+            totalPicks: totalPicks(league.size, league.rosterSize),
+          },
+        }));
+      const [row] = await tx.$queryRaw<{ draft_ready_at: Date | null }[]>`
+        update public.teams
+           set draft_ready_at = case when ${ready} then coalesce(draft_ready_at, now()) end
+         where id = ${teamId}::uuid
+         returning draft_ready_at`;
+      await this.emit(tx, { league, draft, teams: [] }, 'draft_ready_changed', {
+        teamId,
+        ready,
+        readyAt: row?.draft_ready_at?.toISOString() ?? null,
+      });
+      return readState(tx, league);
+    });
+  }
+
   async setAutoDraft(
     user: AuthUser,
     teamId: string,
@@ -380,9 +454,8 @@ export class DraftService {
   // -------------------------------------------------------------------------
 
   /**
-   * Faz uma ação vencida (início agendado ou escolha automática) e diz se
-   * fez alguma. O relógio chama em laço até não sobrar nada. Com várias
-   * instâncias, skip locked garante que duas nunca pegam o mesmo draft.
+   * Faz uma escolha automática vencida e diz se fez alguma. O relógio
+   * chama em laço até não sobrar nada. Com várias instâncias, skip locked garante que duas nunca pegam o mesmo draft.
    */
   async processDue(): Promise<boolean> {
     return this.prisma.transaction(async (tx) => {
@@ -399,43 +472,7 @@ export class DraftService {
         await this.autoPickLocked(tx, due[0].league_id, true);
         return true;
       }
-      // Inícios agendados: trava a liga antes do draft, na mesma ordem da
-      // rota do comissário.
-      const scheduled = await tx.$queryRaw<{ id: string }[]>`
-        select l.id from public.leagues l
-          join public.drafts d on d.league_id = l.id
-         where d.status = 'scheduled' and d.scheduled_at <= now()
-         order by d.scheduled_at
-         limit 1
-         for update of l skip locked`;
-      if (scheduled[0]) {
-        const league = (await tx.league.findUnique({
-          where: { id: scheduled[0].id },
-        }))!;
-        const problem = await startProblem(tx, league);
-        if (problem) {
-          // Não tenta de novo a cada segundo: desmarca e avisa a sala.
-          const draft = await tx.draft.update({
-            where: { leagueId: league.id },
-            data: { scheduledAt: null },
-          });
-          await this.emit(
-            tx,
-            { league, draft, teams: [] },
-            'draft_start_failed',
-            {
-              code: problem.code,
-              message: problem.error.message,
-            },
-          );
-          this.logger.warn(
-            `Draft da liga ${league.id} não começou: ${problem.code}`,
-          );
-        } else {
-          await this.startLocked(tx, league);
-        }
-        return true;
-      }
+      // O horário marcado é só informativo: quem começa é o comissário.
       return false;
     });
   }
@@ -444,21 +481,36 @@ export class DraftService {
   // Passos internos (sempre com o draft travado)
   // -------------------------------------------------------------------------
 
+  /** Sorteia a ordem, marca order_drawn_at e avisa a sala. */
+  private async drawLocked(tx: Tx, league: League, draft: Draft) {
+    await drawOrder(tx, league.id);
+    const [row] = await tx.$queryRaw<{ order_drawn_at: Date }[]>`
+      update public.drafts set order_drawn_at = now()
+       where id = ${draft.id}::uuid returning order_drawn_at`;
+    const updated = { ...draft, orderDrawnAt: row!.order_drawn_at };
+    const teams = await orderedTeams(tx, league.id);
+    await this.emit(
+      tx,
+      // Sem times no contexto: antes do início não há vez para anunciar.
+      { league, draft: updated, teams: [] },
+      'draft_order_drawn',
+      {
+        orderDrawnAt: row!.order_drawn_at.toISOString(),
+        order: orderDto(teams),
+      },
+    );
+    return updated;
+  }
+
   private async startLocked(tx: Tx, league: League): Promise<void> {
-    const teams = await tx.team.findMany({
-      where: { leagueId: league.id },
-      orderBy: { createdAt: 'asc' },
-    });
-    const order = shuffle(teams);
-    // Zera antes para não bater no unique (league_id, draft_slot).
-    await tx.team.updateMany({
-      where: { leagueId: league.id },
-      data: { draftSlot: null },
-    });
-    for (const [i, t] of order.entries()) {
-      await tx.team.update({ where: { id: t.id }, data: { draftSlot: i + 1 } });
-      t.draftSlot = i + 1;
+    // Mantém a ordem sorteada antes; sorteia só se ninguém sorteou.
+    const before = await lockDraft(tx, league.id);
+    if (before?.orderDrawnAt) {
+      await settleOrder(tx, league.id);
+    } else {
+      await drawOrder(tx, league.id);
     }
+    const order = await orderedTeams(tx, league.id);
     const updatedLeague = await tx.league.update({
       where: { id: league.id },
       // O tamanho passa a ser o número real de times (calendário da liga).
@@ -470,30 +522,25 @@ export class DraftService {
       create: {
         leagueId: league.id,
         status: 'live',
-        totalPicks: totalPicks(order.length),
+        totalPicks: totalPicks(order.length, league.rosterSize),
       },
       update: {
         status: 'live',
-        totalPicks: totalPicks(order.length),
+        totalPicks: totalPicks(order.length, league.rosterSize),
         currentPickNo: 1,
         pausedRemainingMs: null,
       },
     });
     await tx.$executeRaw`
-      update public.drafts set started_at = now() where id = ${draft.id}::uuid`;
+      update public.drafts
+         set started_at = now(), order_drawn_at = coalesce(order_drawn_at, now())
+       where id = ${draft.id}::uuid`;
     await setDeadline(tx, draft.id, turnMs(updatedLeague, order[0]!));
     await this.emit(
       tx,
       { league: updatedLeague, draft, teams: order },
       'draft_started',
-      {
-        order: order.map((t) => ({
-          slot: t.draftSlot,
-          teamId: t.id,
-          teamName: t.name,
-          autoDraft: isAutoTeam(t),
-        })),
-      },
+      { order: orderDto(order) },
     );
   }
 
@@ -530,7 +577,11 @@ export class DraftService {
     const team = teamOnClock(ctx, draft.currentPickNo);
 
     const mine = await teamPositions(tx, draft.id, team.id);
-    const allowed = allowedPositions(countPositions(mine), mine.length);
+    const allowed = allowedPositions(
+      countPositions(mine),
+      mine.length,
+      league.rosterSize,
+    );
     const playerId =
       (await queuePick(tx, draft.id, team.id, allowed)) ??
       (await bestAvailable(tx, draft.id, league.seasonId, allowed));
@@ -615,6 +666,7 @@ export class DraftService {
       playerName: pick.player.name,
       position: pick.player.position,
       clubShortName: pick.player.club?.shortName ?? null,
+      clubBadgeUrl: pick.player.club?.badgeUrl ?? null,
       madeBy,
     };
     if (pickNo >= draft.totalPicks) {
@@ -942,30 +994,19 @@ async function bestAvailable(
 }
 
 /** Por que o draft não pode começar agora (null = pode). */
-async function startProblem(
-  tx: Tx,
-  league: League,
-): Promise<{ code: ErrorCode; error: ApiError } | null> {
-  const fail = (
-    code: ErrorCode,
-    message: string,
-    status = HttpStatus.CONFLICT,
-  ) => ({
-    code,
-    error: new ApiError(status, code, message),
-  });
+async function startProblem(tx: Tx, league: League): Promise<ApiError | null> {
   if (league.status !== 'setup') {
-    return fail('DRAFT_ALREADY_STARTED', 'O draft já começou');
+    return conflict('DRAFT_ALREADY_STARTED', 'O draft já começou');
   }
   const teams = await tx.team.count({ where: { leagueId: league.id } });
   if (teams < MIN_TEAMS) {
-    return fail(
+    return conflict(
       'NOT_ENOUGH_TEAMS',
       `O draft precisa de pelo menos ${MIN_TEAMS} times`,
     );
   }
   if (league.playoffFormat === 'quarters' && teams < 8) {
-    return fail(
+    return conflict(
       'PLAYOFF_FORMAT_NEEDS_8',
       'Quartas de final só com 8 times ou mais',
     );
@@ -1003,7 +1044,7 @@ function toPickDto(p: {
   player: {
     name: string;
     position: string;
-    club: { shortName: string } | null;
+    club: { shortName: string; badgeUrl: string | null } | null;
   };
 }): DraftPickDto {
   return {
@@ -1014,6 +1055,7 @@ function toPickDto(p: {
     playerName: p.player.name,
     position: p.player.position,
     clubShortName: p.player.club?.shortName ?? null,
+    clubBadgeUrl: p.player.club?.badgeUrl ?? null,
     madeBy: p.madeBy,
     pickedAt: p.pickedAt.toISOString(),
   };
@@ -1035,14 +1077,33 @@ async function readQueue(db: Tx, team: Team): Promise<DraftQueueDto> {
       name: i.player.name,
       position: i.player.position,
       clubShortName: i.player.club?.shortName ?? null,
+      clubBadgeUrl: i.player.club?.badgeUrl ?? null,
     })),
   };
+}
+
+function orderDto(teams: Team[]): DraftStateDto['order'] {
+  return teams.map((t) => ({
+    slot: t.draftSlot!,
+    teamId: t.id,
+    teamName: t.name,
+    ownerId: t.ownerId,
+    autoDraft: isAutoTeam(t),
+  }));
 }
 
 async function readState(db: Tx, league: League): Promise<DraftStateDto> {
   // Em sequência: dentro de uma transação a conexão é uma só.
   const draft = await db.draft.findUnique({ where: { leagueId: league.id } });
   const teams = await orderedTeams(db, league.id);
+  const lobby = await db.team.findMany({
+    where: { leagueId: league.id },
+    include: { owner: { select: { displayName: true } } },
+    orderBy: [
+      { draftSlot: { sort: 'asc', nulls: 'last' } },
+      { createdAt: 'asc' },
+    ],
+  });
   const [now] = await db.$queryRaw<
     { now: Date }[]
   >`select clock_timestamp() as now`;
@@ -1060,10 +1121,14 @@ async function readState(db: Tx, league: League): Promise<DraftStateDto> {
     leagueId: league.id,
     status,
     scheduledAt: draft?.scheduledAt?.toISOString() ?? null,
+    waitingForCommissioner:
+      status === 'scheduled' &&
+      draft?.scheduledAt != null &&
+      draft.scheduledAt <= now!.now,
     startedAt: draft?.startedAt?.toISOString() ?? null,
     finishedAt: draft?.finishedAt?.toISOString() ?? null,
     pickSeconds: league.pickSeconds,
-    rosterSize: ROSTER_SIZE,
+    rosterSize: league.rosterSize,
     totalPicks: started ? draft.totalPicks : 0,
     currentPick:
       ctx && (status === 'live' || status === 'paused') && teams.length > 0
@@ -1071,15 +1136,18 @@ async function readState(db: Tx, league: League): Promise<DraftStateDto> {
         : null,
     pausedRemainingMs: draft?.pausedRemainingMs ?? null,
     serverNow: now!.now.toISOString(),
-    order: started
-      ? teams.map((t) => ({
-          slot: t.draftSlot!,
-          teamId: t.id,
-          teamName: t.name,
-          ownerId: t.ownerId,
-          autoDraft: isAutoTeam(t),
-        }))
-      : [],
+    orderDrawnAt: draft?.orderDrawnAt?.toISOString() ?? null,
+    order: started || draft?.orderDrawnAt ? orderDto(teams) : [],
+    teams: lobby.map((t) => ({
+      teamId: t.id,
+      teamName: t.name,
+      ownerId: t.ownerId,
+      ownerName: t.owner?.displayName ?? null,
+      draftSlot: t.draftSlot,
+      isCommissioner: t.ownerId !== null && t.ownerId === league.commissionerId,
+      ready: t.draftReadyAt !== null,
+      readyAt: t.draftReadyAt?.toISOString() ?? null,
+    })),
     picks: picks.map(toPickDto),
   };
 }
