@@ -45,6 +45,13 @@ export const ERROR_CODES = [
   'ROUND_LOCKED',
   'LEAGUE_NOT_ACTIVE',
   'TEAM_FROZEN',
+  'WINDOW_CLOSED',
+  'PLAYER_BLOCKED',
+  'ROSTER_FULL',
+  'NOT_ON_ROSTER',
+  'TRADES_CLOSED',
+  'TRADE_NOT_PENDING',
+  'TRADE_INVALID',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

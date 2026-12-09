@@ -523,6 +523,7 @@ model Team {
   draftPicks         DraftPick[]
   draftQueue         DraftQueueItem[]
   rosterSlots        RosterSlot[]
+  playerBlocks       PlayerBlock[]
   tradesProposed     Trade[]             @relation("TradeProposer")
   tradesReceived     Trade[]             @relation("TradeReceiver")
   tradeItems         TradeItem[]
@@ -641,21 +642,26 @@ model RosterSlot {
   @@map("roster_slots")
 }
 
+/// Jogador dispensado fica 24 h sem poder voltar para o time que o
+/// dispensou; os outros times podem contratá-lo na hora.
 model PlayerBlock {
   id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   leagueId     String   @map("league_id") @db.Uuid
+  teamId       String   @map("team_id") @db.Uuid
   playerId     String   @map("player_id") @db.Uuid
   blockedUntil DateTime @map("blocked_until") @db.Timestamptz(6)
 
   league League @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  team   Team   @relation(fields: [teamId, leagueId], references: [id, leagueId], onDelete: Cascade)
   player Player @relation(fields: [playerId], references: [id], onDelete: Cascade)
 
-  @@unique([leagueId, playerId])
+  @@unique([teamId, playerId])
+  @@index([leagueId])
   @@map("player_blocks")
 }
 
 /// Histórico imutável (trigger bloqueia update). round_id é a rodada da
-/// janela e conta as contratações para o limite por rodada.
+/// janela (a próxima a travar) em que o movimento aconteceu.
 model RosterTransaction {
   id        String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   leagueId  String          @map("league_id") @db.Uuid
