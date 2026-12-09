@@ -126,6 +126,7 @@ Todas as rotas `/v1` pedem `Authorization: Bearer <access token do Supabase>`. O
 - **Interno** (Bearer = `SUPABASE_SERVICE_ROLE_KEY`): `POST /v1/internal/sync/catalog` (temporada, 38 rodadas, clubes, jogadores e calendário) e `POST /v1/internal/ingest/rounds/:number` (jogos e scouts da rodada) e `POST /v1/internal/ingest/rounds?from=1&to=38` (várias rodadas, uma de cada vez; sem `to`, vai até a rodada atual). Com `SYNC_CRON`, os dois rodam sozinhos, com advisory lock para só uma instância trabalhar. A gravação é em lote (`createMany` e `unnest`), em transações curtas com um número fixo de consultas por etapa (cerca de 20 para o catálogo inteiro), porque pelo pooler do Supabase cada consulta é uma ida e volta pela rede.
 
 - **Escalação e competição**: `GET/PUT /v1/teams/:id/lineup`, `GET /v1/teams/:id/rounds/:number`, `GET /v1/leagues/:id/schedule`, `GET /v1/leagues/:id/matchups?round=`, `GET /v1/matchups/:id`, `GET /v1/leagues/:id/standings`; interno: `POST /v1/internal/rounds/tick` e `POST /v1/internal/rounds/:number/recompute`; modo replay: `POST /v1/internal/replay/reset` e `POST /v1/internal/replay/advance`. Detalhes na seção "Escalação, pontuação e confrontos".
+- **Free agency e trocas**: `GET /v1/leagues/:id/free-agents`, `POST /v1/teams/:id/free-agency`, `POST /v1/teams/:id/drops`, `GET /v1/leagues/:id/transactions`, `POST/GET /v1/leagues/:id/trades`, `GET /v1/trades/:id`, `POST /v1/trades/:id/accept|reject|cancel`. Detalhes na seção "Free agency e trocas".
 - **Draft**: `GET/PUT /v1/leagues/:id/draft`, `POST /v1/leagues/:id/draft/order`, `/start`, `/picks`, `/pause`, `/resume`, `GET/PUT /v1/teams/:id/draft-queue`, `PUT /v1/teams/:id/draft-ready`, `PATCH /v1/teams/:id/auto-draft`. Detalhes na seção abaixo.
 
 Suposições (S) nas ligas: a rodada de início padrão é a primeira ainda aberta; o comissário não sai da própria liga; o repasse gera um código de uso único e quem entra com ele assume o time (o dono atual, se houver, perde o time); quem sai depois do draft deixa o time abandonado em modo automático.
@@ -167,6 +168,21 @@ Ainda não feito: push "sua vez" (Expo), `prev_season_points` (a sincronização
   - *Realtime*: `playoffs_updated` (recarregue a chave) e `league_finished` (`championTeamId`) no canal `league:{league_id}`.
 
 Ainda não feito: push de trava e fechamento.
+
+## Free agency e trocas (`src/roster`)
+
+Regras puras em `roster-rules.ts`; o que é comum às duas (travar times, janela, ajuste da escalação, eventos) em `roster-moves.ts`.
+
+- **Janela.** Abre em `fa_opens_at` da última rodada fechada (próximo 10h de Brasília depois do fechamento) e fecha na trava da rodada seguinte; com rodada travada ou ao vivo, fechada. Antes da primeira rodada fechada (logo depois do draft) está aberta. No modo replay, abre já no fechamento. Fora da janela, 409 `WINDOW_CLOSED` com `details[0].reason` (`ROUND_IN_PROGRESS`, `NOT_OPEN_YET`, `NO_OPEN_ROUND`), `opensAt` e `closesAt`; o `GET .../free-agents` traz o mesmo em `window`.
+- **Contratar** (`POST /v1/teams/:id/free-agency` com `{ addPlayerId, dropPlayerId? }`). Sem waivers, quem confirmar primeiro leva: a transação trava o time e lê a próxima rodada com `for share` (como a escalação), e o `unique (league_id, player_id)` de `roster_slots` decide a corrida; o segundo recebe 409 `PLAYER_TAKEN` e a dispensa dele é desfeita junto. Sem limite por rodada; o teto é `leagues.roster_size` (`ROSTER_FULL` se não houver vaga, então mande `dropPlayerId`). O novo jogador pega o menor `slot_no` livre.
+- **Dispensar** (`POST /v1/teams/:id/drops` ou junto da contratação). O jogador volta na hora para os outros times e fica 24 h bloqueado só para quem o dispensou (`player_blocks`, agora com `team_id`; 409 `PLAYER_BLOCKED`). Propostas de troca pendentes que o oferecem viram `invalidated` (trigger em `roster_slots`).
+- **Escalação ajustada.** Depois de cada movimento, quem saiu sai da escalação, quem chegou entra no banco, e cada posição sem titular suficiente pela formação do time é completada primeiro por quem chegou e depois pelo banco (ordem do elenco). Sem ninguém da posição, fica o buraco (pontua 0). `lineup_version` sobe, então um PUT antigo de outro aparelho dá conflito.
+- **Trocas.** `POST /v1/leagues/:id/trades` com `{ receiverTeamId, give, get, message? }`: 1 a 5 jogadores por lado, quantidades diferentes valem se os dois elencos couberem em `roster_size`. Quem recebe aceita ou recusa; quem propôs cancela. Sem veto, nem do comissário. O aceite trava os dois times em ordem de id, depois a proposta, confere que cada jogador ainda está com quem o ofereceu (senão a proposta vira `invalidated`, 409 `TRADE_INVALID`) e o tamanho dos elencos, e troca tudo na mesma transação (`trade_out`/`trade_in` em `roster_transactions`), ajustando as duas escalações. Não aceita com rodada em andamento (`ROUND_LOCKED`). Propostas pendentes expiram na trava da rodada e no início do mata-mata.
+- **Fases.** Trocas só em `regular` (`TRADES_CLOSED`); no mata-mata, vivos contratam e dispensam; eliminados ficam congelados (`TEAM_FROZEN`). Os triggers do mata-mata são a última defesa.
+- **Visibilidade.** `GET .../trades` e `GET /v1/trades/:id` mostram as propostas do seu time em qualquer estado e as trocas aceitas da liga (igual à RLS de `trades`).
+- **Realtime.** `player_added`, `player_dropped` e `trade_accepted` no canal `league:{league_id}`; `trade_proposed` (para quem recebe), `trade_rejected`, `trade_cancelled` e `trade_accepted` (para o outro lado) no `team:{team_id}`.
+
+Ainda não feito: push (free agency aberta, proposta recebida), `Idempotency-Key` nas rotas de elenco (reenviar uma contratação já feita dá `PLAYER_TAKEN`, sem efeito duplicado).
 
 ### Não testado
 

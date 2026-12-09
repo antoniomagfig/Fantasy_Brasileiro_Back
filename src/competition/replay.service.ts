@@ -20,7 +20,8 @@ import { RoundsService } from './rounds.service.js';
  * - advance: joga a próxima rodada com os scouts já importados: trava
  *   (escalação congelada, confrontos ao vivo) e, se todos os jogos não
  *   adiados terminaram, fecha (substituições, classificação, mata-mata).
- *   Se uma rodada já está travada, só tenta fechá-la.
+ *   Se uma rodada já está travada, só tenta fechá-la. A free agency abre
+ *   já no fechamento (fora do replay, abre no horário fixo seguinte).
  *
  * As rodadas são da temporada, não da liga: o replay vale para todas as
  * ligas do banco. Use num banco de desenvolvimento.
@@ -106,6 +107,12 @@ export class ReplayService {
     }, 60_000);
 
     const processed = await this.rounds.processRoundById(target.id);
+    if (processed.closed) {
+      // No replay não há o dia seguinte: a free agency abre no fechamento.
+      await this.prisma.db.$executeRaw`
+        update public.rounds set fa_opens_at = closed_at
+         where id = ${target.id}::uuid`;
+    }
     const warnings: string[] = [];
     if (target.matches === 0) {
       warnings.push(
