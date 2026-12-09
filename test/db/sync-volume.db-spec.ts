@@ -31,6 +31,7 @@ describe('sincronização com volume real e banco remoto', () => {
     // banco mais lento a medição dura mais voltas do relógio.
     process.env.DRAFT_CLOCK_MS = '0';
     process.env.ROUNDS_CLOCK_MS = '0';
+    process.env.PUSH_CLOCK_MS = '0';
     const { AppModule } = await import('../../src/app.module.js');
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(FOOTBALL_DATA_PROVIDER)
