@@ -1,5 +1,12 @@
 import {
   clip,
+  draftScheduledNote,
+  draftStartedNote,
+  formatDateTime,
+  leagueDeletedNote,
+  teamJoinedNote,
+  teamRemovedNote,
+  tradeRejectedNote,
   draftTurnPush,
   formatLocksAt,
   joinNames,
@@ -103,5 +110,70 @@ describe('push-messages', () => {
       'Confira a escalação nas suas 2 ligas antes da trava.',
     );
     expect(many.data).toEqual({ url: '/', round: 12 });
+  });
+});
+
+describe('notificações da central', () => {
+  const at = new Date('2026-12-12T23:00:00Z'); // sáb., 20:00 em Brasília
+
+  it('dia e hora no fuso do usuário', () => {
+    expect(formatDateTime(at, 'America/Sao_Paulo')).toMatch(
+      /^sáb.*12\/12.*20:00$/,
+    );
+    expect(formatDateTime(at, 'Fuso/Inexistente')).toMatch(/20:00$/);
+  });
+
+  it('draft marcado, remarcado e desmarcado', () => {
+    const base = {
+      leagueId: 'L1',
+      leagueName: 'Liga',
+      timeZone: 'America/Sao_Paulo',
+    };
+    const marked = draftScheduledNote({
+      ...base,
+      scheduledAt: at,
+      previous: null,
+    });
+    expect(marked.title).toBe('Draft marcado');
+    expect(marked.body).toMatch(/^Liga: sáb.*20:00\.$/);
+    expect(marked.data).toEqual({ url: '/liga/L1', leagueId: 'L1' });
+    const moved = draftScheduledNote({
+      ...base,
+      scheduledAt: at,
+      previous: new Date('2026-12-12T22:00:00Z'),
+    });
+    expect(moved.title).toBe('Horário do draft mudou');
+    expect(moved.body).toMatch(/agora .*20:00 \(era .*19:00\)/);
+    expect(
+      draftScheduledNote({ ...base, scheduledAt: null, previous: at }).title,
+    ).toBe('Draft desmarcado');
+  });
+
+  it('links: liga quando ela existe para o usuário, início quando não', () => {
+    expect(
+      draftStartedNote({ leagueId: 'L1', leagueName: 'Liga' }).data.url,
+    ).toBe('/liga/L1/draft');
+    expect(
+      tradeRejectedNote({
+        leagueId: 'L1',
+        leagueName: 'Liga',
+        tradeId: 'T1',
+        receiverTeamName: 'Rival',
+      }).body,
+    ).toBe('Rival recusou sua proposta (Liga).');
+    const joined = teamJoinedNote({
+      leagueId: 'L1',
+      leagueName: 'Liga',
+      ownerName: 'Bia',
+      teamName: 'Furacão',
+      teams: 3,
+      size: 8,
+      tookOver: false,
+    });
+    expect(joined.body).toBe('Bia entrou em Liga com Furacão (3 de 8).');
+    expect(teamRemovedNote({ leagueName: 'Liga' }).data).toEqual({ url: '/' });
+    expect(leagueDeletedNote({ leagueName: 'Liga' }).data).toEqual({
+      url: '/',
+    });
   });
 });
