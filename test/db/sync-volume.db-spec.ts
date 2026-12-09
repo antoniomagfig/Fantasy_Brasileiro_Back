@@ -25,14 +25,6 @@ describe('sincronização com volume real e banco remoto', () => {
   beforeAll(async () => {
     process.env.DATABASE_URL = testDatabaseUrl();
     delete process.env.SYNC_CRON;
-    // Relógios do draft e das rodadas desligados: eles rodam no mesmo
-    // processo e, com drafts ao vivo deixados por outros arquivos no banco
-    // compartilhado, faziam escolhas automáticas durante a medição. As
-    // consultas deles entravam na conta e o limite estourava (189 e 197 no
-    // CI) sem nenhuma consulta a mais da sincronização. Aqui só a
-    // sincronização é medida.
-    process.env.DRAFT_CLOCK_MS = '0';
-    process.env.ROUNDS_CLOCK_MS = '0';
     const { AppModule } = await import('../../src/app.module.js');
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(FOOTBALL_DATA_PROVIDER)

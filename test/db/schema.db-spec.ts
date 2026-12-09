@@ -184,15 +184,17 @@ describe('migrações: restrições, triggers e RLS', () => {
     it('só uma temporada atual', async () => {
       await db.query('update seasons set is_current = false');
       await db.query(
-        `insert into seasons (year, provider, is_current, updated_at) values (2101 - 1, 'x', true, now())`,
+        `insert into seasons (year, provider, is_current, updated_at) values (2001, 'x', true, now())`,
       );
       await expectPgError(
         db.query(
-          `insert into seasons (year, provider, is_current, updated_at) values (2099, 'x', true, now())`,
+          `insert into seasons (year, provider, is_current, updated_at) values (2002, 'x', true, now())`,
         ),
         '23505',
       );
-      await db.query(`delete from seasons where year = 2100`);
+      // Anos fora da faixa de seedSports (2040 a 2100), que é sorteada e
+      // podia colidir com 2099/2100 conforme a ordem dos arquivos.
+      await db.query(`delete from seasons where year = 2001`);
     });
   });
 
