@@ -350,6 +350,44 @@ describe('API com banco (Cartola simulado)', () => {
         .expect(200)
         .expect((r) => expect(r.body).toHaveLength(7));
     });
+
+    it('Brasileirão: classificação, jogos da rodada e quem mais pontuou', async () => {
+      const table = await http
+        .get('/v1/brasileirao/standings')
+        .set(as('ana'))
+        .expect(200);
+      expect(table.body.year).toBe(2026);
+      expect(table.body.table).toHaveLength(3);
+      expect(
+        table.body.table.map((r: { position: number }) => r.position),
+      ).toEqual([1, 2, 3]);
+      const round = await http
+        .get('/v1/brasileirao/round?number=38&top=3')
+        .set(as('ana'))
+        .expect(200);
+      expect(round.body).toMatchObject({ number: 38, lastRound: 38 });
+      expect(round.body.matches).toHaveLength(1);
+      expect(round.body.topPlayers.length).toBeGreaterThan(0);
+      expect(round.body.topPlayers.length).toBeLessThanOrEqual(3);
+      const points = round.body.topPlayers.map(
+        (p: { points: number }) => p.points,
+      );
+      expect(points).toEqual([...points].sort((a, b) => b - a));
+      expect(round.body.topPlayers[0].scouts[0]).toMatchObject({
+        shortCode: expect.any(String),
+        qty: expect.any(Number),
+      });
+      // Sem número: última rodada começada (aqui, nenhuma: a 1).
+      await http
+        .get('/v1/brasileirao/round')
+        .set(as('ana'))
+        .expect(200)
+        .expect((r) => expect(r.body.number).toBe(1));
+      await http
+        .get('/v1/brasileirao/round?number=39')
+        .set(as('ana'))
+        .expect(400);
+    });
   });
 
   describe('ligas', () => {
