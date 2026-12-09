@@ -935,7 +935,8 @@ describe('draft ao vivo (banco)', () => {
       const drawn = (await drawOrder(leagueId).expect(200)).body as State & {
         orderDrawnAt: string | null;
       };
-      expect(drawn.status).toBe('scheduled');
+      // Sorteada mas sem horário: continua "não marcado".
+      expect(drawn.status).toBe('not_scheduled');
       expect(drawn.orderDrawnAt).not.toBeNull();
       expect(drawn.order.map((o) => o.slot)).toEqual([1, 2, 3, 4, 5]);
       expect(drawn.order.map((o) => o.teamId).sort()).toEqual(
@@ -1030,6 +1031,8 @@ describe('draft ao vivo (banco)', () => {
           .send({ ready: true })
           .expect(200)
       ).body as Lobby;
+      // Marcar pronto não marca o draft.
+      expect(s.status).toBe('not_scheduled');
       const mine = s.teams.find((t) => t.teamId === teamIds[1])!;
       expect(mine.ready).toBe(true);
       expect(mine.readyAt).not.toBeNull();
@@ -1096,7 +1099,8 @@ describe('draft ao vivo (banco)', () => {
       const { rows: current } = await db.query<{ id: string }>(
         'select id from seasons where is_current',
       );
-      await db.query('update seasons set is_current = (id = $1)', [
+      await db.query('update seasons set is_current = false');
+      await db.query('update seasons set is_current = true where id = $1', [
         fx.seasonId,
       ]);
       try {
@@ -1139,8 +1143,11 @@ describe('draft ao vivo (banco)', () => {
           .set(auth(12))
           .expect(404);
       } finally {
+        // Em dois passos: o índice único de temporada atual é conferido
+        // linha a linha, então trocar as duas no mesmo update pode colidir.
+        await db.query('update seasons set is_current = false');
         await db.query(
-          'update seasons set is_current = (id = any($1::uuid[]))',
+          'update seasons set is_current = true where id = any($1::uuid[])',
           [current.map((r) => r.id)],
         );
       }
