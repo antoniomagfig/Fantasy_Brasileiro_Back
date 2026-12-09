@@ -110,3 +110,82 @@ export const playersQuerySchema = z.strictObject({
   offset: z.coerce.number().int().min(0).default(0),
 });
 export type PlayersQuery = z.infer<typeof playersQuerySchema>;
+
+export const playerDetailQuerySchema = z.strictObject({
+  league: z.uuid().optional(),
+});
+export type PlayerDetailQuery = z.infer<typeof playerDetailQuerySchema>;
+
+export class PlayerScoutDto {
+  @ApiProperty({ example: 'GOAL' }) code: string;
+  @ApiProperty({ example: 'G' }) shortCode: string;
+  @ApiProperty({ example: 'Gol' }) name: string;
+  @ApiProperty({ example: 1 }) qty: number;
+  @ApiProperty({
+    example: 8,
+    description:
+      'qty × valor do scout (o da liga, com ?league, ou o padrão). 0 quando o scout não vale para a posição do jogador.',
+  })
+  points: number;
+}
+
+export class PlayerRoundDto {
+  @ApiProperty({ example: 38 }) round: number;
+  @ApiProperty({ format: 'uuid' }) matchId: string;
+  @ApiProperty({ description: 'O clube do jogador era o mandante' })
+  home: boolean;
+  @ApiProperty({ nullable: true, type: String, example: 'PAL' })
+  opponentShortName: string | null;
+  @ApiProperty({ nullable: true, type: String })
+  opponentBadgeUrl: string | null;
+  @ApiProperty({ nullable: true, type: String, format: 'date-time' })
+  kickoffAt: string | null;
+  @ApiProperty({ enum: ['scheduled', 'live', 'finished', 'postponed'] })
+  matchStatus: string;
+  @ApiProperty({ nullable: true, type: Number }) homeScore: number | null;
+  @ApiProperty({ nullable: true, type: Number }) awayScore: number | null;
+  @ApiProperty({ description: 'Entrou em campo' }) played: boolean;
+  @ApiProperty({
+    nullable: true,
+    type: Number,
+    example: 12.3,
+    description:
+      'Pontos no jogo; null antes de começar e em jogo adiado (não pontua)',
+  })
+  points: number | null;
+  @ApiProperty({ type: [PlayerScoutDto] }) scouts: PlayerScoutDto[];
+}
+
+export class PlayerOwnerDto {
+  @ApiProperty({ format: 'uuid' }) teamId: string;
+  @ApiProperty({ example: 'Time da Ana' }) teamName: string;
+  @ApiProperty({ description: 'O time é do usuário' }) isMine: boolean;
+}
+
+export class PlayerDetailDto {
+  @ApiProperty({ type: PlayerDto }) player: PlayerDto;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    format: 'uuid',
+    description: 'Liga usada na pontuação (null = tabela padrão)',
+  })
+  leagueId: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: PlayerOwnerDto,
+    description: 'Com ?league: time da liga que tem o jogador (null = livre)',
+  })
+  owner: PlayerOwnerDto | null;
+  @ApiProperty({ example: 52.4 }) totalPoints: number;
+  @ApiProperty({ example: 6, description: 'Jogos em que entrou em campo' })
+  roundsPlayed: number;
+  @ApiProperty({ nullable: true, type: Number, example: 8.73 })
+  average: number | null;
+  @ApiProperty({
+    type: [PlayerRoundDto],
+    description:
+      'Jogos do clube na temporada (e os que o jogador fez por outro clube), da rodada mais recente para a mais antiga',
+  })
+  rounds: PlayerRoundDto[];
+}

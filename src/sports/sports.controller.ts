@@ -1,8 +1,9 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.js';
 import {
   ApiBearerAuth,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiQuery,
@@ -16,10 +17,14 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { ApiErrorDto } from '../common/api-error.js';
 import { ZodPipe } from '../common/zod.pipe.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { playerDetail } from './player-detail.js';
 import { FORMATIONS, FormationDto, type FormationCode } from './formations.js';
 import {
   ClubDto,
   CurrentSeasonDto,
+  PlayerDetailDto,
+  type PlayerDetailQuery,
+  playerDetailQuerySchema,
   PlayerPageDto,
   type PlayersQuery,
   playersQuerySchema,
@@ -207,6 +212,31 @@ export class SportsController {
         prevSeasonPoints: Number(p.prevSeasonPoints),
       })),
     };
+  }
+
+  @Get('players/:id')
+  @ApiOperation({
+    summary: 'Ficha do jogador na temporada',
+    description:
+      'Jogo a jogo (jogos do clube e os que ele fez por outro clube), com scouts e pontos. Com league, os pontos seguem a tabela da liga e owner diz qual time da liga tem o jogador (null = livre); sem league, tabela padrão. Só valem os scouts da posição do jogador; jogo adiado não pontua.',
+  })
+  @ApiQuery({
+    name: 'league',
+    required: false,
+    type: String,
+    description: 'Id da liga (só membros)',
+  })
+  @ApiOkResponse({ type: PlayerDetailDto })
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
+    description: 'Jogador não existe, ou a liga não existe ou não é sua',
+  })
+  player(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Query(new ZodPipe(playerDetailQuerySchema)) query: PlayerDetailQuery,
+  ): Promise<PlayerDetailDto> {
+    return playerDetail(this.prisma.db, user.id, id, query.league);
   }
 
   @Get('scoring/defaults')
