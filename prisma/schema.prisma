@@ -246,21 +246,21 @@ model PushToken {
 /// evento (só saem se ela confirmar) e só para quem tem token; o
 /// PushDispatcher envia pela API da Expo fora da transação.
 model PushOutbox {
-  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId    String    @map("user_id") @db.Uuid
+  id        String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
   kind      NotificationKind
   title     String
   body      String
   /// Vai no campo data da notificação (o app usa url para abrir a tela).
-  data      Json      @default("{}")
+  data      Json             @default("{}")
   /// Depois disso a notificação não faz sentido (vez do draft que passou).
-  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  expiresAt DateTime         @map("expires_at") @db.Timestamptz(6)
   /// Quando um envio pegou a linha; vencido, outro envio pode tentar de novo.
-  claimedAt DateTime? @map("claimed_at") @db.Timestamptz(6)
-  attempts  Int       @default(0) @db.SmallInt
-  sentAt    DateTime? @map("sent_at") @db.Timestamptz(6)
-  lastError String?   @map("last_error")
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  claimedAt DateTime?        @map("claimed_at") @db.Timestamptz(6)
+  attempts  Int              @default(0) @db.SmallInt
+  sentAt    DateTime?        @map("sent_at") @db.Timestamptz(6)
+  lastError String?          @map("last_error")
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
 
   user Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -525,26 +525,29 @@ model ProviderRef {
 // ---------------------------------------------------------------------------
 
 model League {
-  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name           String
-  seasonId       String        @map("season_id") @db.Uuid
-  commissionerId String        @map("commissioner_id") @db.Uuid
-  status         LeagueStatus  @default(setup)
-  size           Int           @default(10) @db.SmallInt
-  startRound     Int           @map("start_round") @db.SmallInt
-  playoffFormat  PlayoffFormat @default(semi) @map("playoff_format")
-  pickSeconds    Int           @default(30) @map("pick_seconds") @db.SmallInt
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String
+  seasonId        String        @map("season_id") @db.Uuid
+  commissionerId  String        @map("commissioner_id") @db.Uuid
+  status          LeagueStatus  @default(setup)
+  size            Int           @default(10) @db.SmallInt
+  startRound      Int           @map("start_round") @db.SmallInt
+  playoffFormat   PlayoffFormat @default(semi) @map("playoff_format")
+  pickSeconds     Int           @default(30) @map("pick_seconds") @db.SmallInt
   /// Elenco: 11 titulares + 4 a 7 reservas (15 a 18). Vale para o número
   /// de escolhas do draft e para o teto do elenco na free agency.
-  rosterSize     Int           @default(18) @map("roster_size") @db.SmallInt
-  inviteCode     String        @unique @map("invite_code")
+  rosterSize      Int           @default(18) @map("roster_size") @db.SmallInt
+  /// Pausa no fim de cada rodada do draft; a próxima começa pelo comissário
+  /// ou quando todos os times marcam "pronto".
+  draftRoundBreak Boolean       @default(true) @map("draft_round_break")
+  inviteCode      String        @unique @map("invite_code")
   /// Semente do sorteio, 4º critério de desempate (S). Gerada pela API.
-  tiebreakSeed   Int           @map("tiebreak_seed")
+  tiebreakSeed    Int           @map("tiebreak_seed")
   /// Vencedor da final do mata-mata; a liga vira finished junto.
-  championTeamId String?       @map("champion_team_id") @db.Uuid
-  finishedAt     DateTime?     @map("finished_at") @db.Timestamptz(6)
-  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  championTeamId  String?       @map("champion_team_id") @db.Uuid
+  finishedAt      DateTime?     @map("finished_at") @db.Timestamptz(6)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   season            Season              @relation(fields: [seasonId], references: [id])
   commissioner      Profile             @relation(fields: [commissionerId], references: [id])
@@ -634,7 +637,12 @@ model Draft {
   currentPickNo     Int         @default(1) @map("current_pick_no")
   /// Hora do servidor em que a escolha atual expira.
   pickDeadline      DateTime?   @map("pick_deadline") @db.Timestamptz(6)
+  /// Quando o cronômetro da vez começa a correr. Antes disso a sala mostra
+  /// quem acabou de ser escolhido (anúncio); pick_deadline já conta com ele.
+  clockStartsAt     DateTime?   @map("clock_starts_at") @db.Timestamptz(6)
   pausedRemainingMs Int?        @map("paused_remaining_ms")
+  /// Por que está pausado: commissioner, no_players ou round_break.
+  pauseReason       String?     @map("pause_reason")
   /// Sobe a cada mudança do draft; vai em todo evento do Realtime para o app
   /// descartar evento velho e perceber buraco.
   version           Int         @default(0)

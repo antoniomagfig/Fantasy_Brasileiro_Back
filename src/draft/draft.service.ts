@@ -27,6 +27,7 @@ import {
   formationToEnum,
   initialLineup,
   MIN_RESUME_MS,
+  PICK_ANNOUNCE_MS,
   PICK_GRACE_MS,
   type Position,
   slotForPick,
@@ -211,17 +212,7 @@ export class DraftService {
       if (ctx.draft.status !== 'paused') {
         throw conflict('DRAFT_NOT_PAUSED', 'O draft não está pausado');
       }
-      const team = teamOnClock(ctx, ctx.draft.currentPickNo);
-      const ms = isAutoTeam(team)
-        ? AUTO_TEAM_PICK_MS
-        : Math.max(ctx.draft.pausedRemainingMs ?? 0, MIN_RESUME_MS);
-      await tx.draft.update({
-        where: { id: ctx.draft.id },
-        data: { status: 'live', pausedRemainingMs: null },
-      });
-      await setDeadline(tx, ctx.draft.id, ms);
-      await this.emit(tx, ctx, 'draft_resumed', {});
-      await this.notifyTurn(tx, ctx, team, ctx.draft.currentPickNo, ms);
+      await this.resumeLocked(tx, ctx, 'commissioner');
       return readState(tx, ctx.league);
     });
   }
@@ -396,8 +387,14 @@ export class DraftService {
       const league = await tx.league.findUniqueOrThrow({
         where: { id: found.leagueId },
       });
-      assertCanStart(league);
       const existing = await lockDraft(tx, league.id);
+      if (
+        existing?.status === 'paused' &&
+        existing.pauseReason === 'round_break'
+      ) {
+        return this.setReadyInBreak(tx, league, existing, teamId, ready);
+      }
+      assertCanStart(league);
       if (existing && existing.status !== 'scheduled') {
         throw conflict('DRAFT_ALREADY_STARTED', 'O draft já começou');
       }
@@ -422,6 +419,46 @@ export class DraftService {
       });
       return readState(tx, league);
     });
+  }
+
+  /**
+   * "Pronto" na pausa entre rodadas. Quando todos os times com dono
+   * presente (fora do modo automático) estão prontos, a rodada começa sem
+   * esperar o comissário.
+   */
+  private async setReadyInBreak(
+    tx: Tx,
+    league: League,
+    draft: Draft,
+    teamId: string,
+    ready: boolean,
+  ): Promise<DraftStateDto> {
+    const ctx: Ctx = {
+      league,
+      draft,
+      teams: await orderedTeams(tx, league.id),
+    };
+    const [row] = await tx.$queryRaw<{ draft_ready_at: Date | null }[]>`
+      update public.teams
+         set draft_ready_at = case when ${ready} then coalesce(draft_ready_at, now()) end
+       where id = ${teamId}::uuid
+       returning draft_ready_at`;
+    await this.emit(tx, ctx, 'draft_ready_changed', {
+      teamId,
+      ready,
+      readyAt: row?.draft_ready_at?.toISOString() ?? null,
+    });
+    const waiting = await tx.team.count({
+      where: {
+        leagueId: league.id,
+        draftSlot: { not: null },
+        ownerId: { not: null },
+        autoDraft: false,
+        draftReadyAt: null,
+      },
+    });
+    if (ready && waiting === 0) await this.resumeLocked(tx, ctx, 'all_ready');
+    return readState(tx, league);
   }
 
   async setAutoDraft(
@@ -452,11 +489,13 @@ export class DraftService {
           draft.status === 'live' &&
           teamOnClock(ctx, draft.currentPickNo).id === teamId
         ) {
-          // Na vez: escolhe logo, sem esperar o cronômetro inteiro.
+          // Na vez: escolhe logo, sem esperar o cronômetro inteiro (mas
+          // depois do anúncio da escolha anterior).
           await tx.$executeRaw`
             update public.drafts
                set pick_deadline = least(pick_deadline,
-                     clock_timestamp() + ${AUTO_TEAM_PICK_MS} * interval '1 millisecond')
+                     greatest(clock_starts_at, clock_timestamp())
+                       + ${AUTO_TEAM_PICK_MS} * interval '1 millisecond')
              where id = ${draft.id}::uuid`;
         }
         await this.emit(tx, ctx, 'auto_draft_changed', {
@@ -543,6 +582,7 @@ export class DraftService {
         totalPicks: totalPicks(order.length, league.rosterSize),
         currentPickNo: 1,
         pausedRemainingMs: null,
+        pauseReason: null,
       },
     });
     await tx.$executeRaw`
@@ -575,8 +615,11 @@ export class DraftService {
       update public.drafts
          set status = 'paused',
              paused_remaining_ms = greatest(0, floor(extract(epoch from
-                 (pick_deadline - clock_timestamp())) * 1000))::int,
-             pick_deadline = null
+                 (pick_deadline - greatest(clock_starts_at, clock_timestamp())))
+                 * 1000))::int,
+             pick_deadline = null,
+             clock_starts_at = null,
+             pause_reason = ${reason}
        where id = ${ctx.draft.id}::uuid`;
     const draft = await tx.draft.findUniqueOrThrow({
       where: { id: ctx.draft.id },
@@ -585,6 +628,41 @@ export class DraftService {
       reason,
       remainingMs: draft.pausedRemainingMs,
     });
+  }
+
+  /**
+   * Retoma a vez atual: depois de pausa do comissário, com o tempo que
+   * sobrava; depois da pausa entre rodadas, com o tempo inteiro.
+   */
+  private async resumeLocked(
+    tx: Tx,
+    ctx: Ctx,
+    by: 'commissioner' | 'all_ready',
+  ): Promise<void> {
+    const team = teamOnClock(ctx, ctx.draft.currentPickNo);
+    const roundBreak = ctx.draft.pauseReason === 'round_break';
+    const ms = isAutoTeam(team)
+      ? AUTO_TEAM_PICK_MS
+      : roundBreak
+        ? turnMs(ctx.league, team)
+        : Math.max(ctx.draft.pausedRemainingMs ?? 0, MIN_RESUME_MS);
+    await tx.draft.update({
+      where: { id: ctx.draft.id },
+      data: { status: 'live', pausedRemainingMs: null, pauseReason: null },
+    });
+    if (roundBreak) {
+      // O "pronto" vale para uma pausa só.
+      await tx.team.updateMany({
+        where: { leagueId: ctx.league.id },
+        data: { draftReadyAt: null },
+      });
+    }
+    await setDeadline(tx, ctx.draft.id, ms);
+    await this.emit(tx, ctx, 'draft_resumed', {
+      by,
+      round: draftRound(ctx.draft.currentPickNo, ctx.teams.length),
+    });
+    await this.notifyTurn(tx, ctx, team, ctx.draft.currentPickNo, ms);
   }
 
   /** Escolha automática da vez atual (tempo esgotado ou time automático). */
@@ -696,12 +774,40 @@ export class DraftService {
       await this.finishLocked(tx, ctx);
     } else {
       const next = teamOnClock(ctx, pickNo + 1);
+      const nextMs = turnMs(ctx.league, next);
+      const nextRound = draftRound(pickNo + 1, ctx.teams.length);
+      if (
+        ctx.league.draftRoundBreak &&
+        nextRound !== pick.round &&
+        // Só com alguém para retomar: com todos no automático, segue direto.
+        ctx.teams.some((t) => !isAutoTeam(t))
+      ) {
+        // Fim da rodada: pausa até o comissário (ou todos prontos) começar
+        // a próxima. A vez seguinte ganha o tempo inteiro.
+        await tx.$executeRaw`
+          update public.drafts
+             set current_pick_no = ${pickNo + 1}, status = 'paused',
+                 pick_deadline = null, clock_starts_at = null,
+                 paused_remaining_ms = ${nextMs}, pause_reason = 'round_break'
+           where id = ${draft.id}::uuid`;
+        await tx.team.updateMany({
+          where: { leagueId: ctx.league.id },
+          data: { draftReadyAt: null },
+        });
+        await this.emit(tx, ctx, 'pick_made', { pick: pickPayload });
+        await this.emit(tx, ctx, 'draft_paused', {
+          reason: 'round_break',
+          remainingMs: nextMs,
+          finishedRound: pick.round,
+          nextRound,
+        });
+        return pick.id;
+      }
       await tx.draft.update({
         where: { id: draft.id },
         data: { currentPickNo: pickNo + 1 },
       });
-      const nextMs = turnMs(ctx.league, next);
-      await setDeadline(tx, draft.id, nextMs);
+      await setDeadline(tx, draft.id, nextMs, PICK_ANNOUNCE_MS);
       await this.emit(tx, ctx, 'pick_made', { pick: pickPayload });
       // Na virada da cobra o mesmo time escolhe de novo: quem acabou de
       // escolher já está na sala e não precisa de aviso.
@@ -721,6 +827,7 @@ export class DraftService {
     await tx.$executeRaw`
       update public.drafts
          set status = 'done', finished_at = now(), pick_deadline = null,
+             clock_starts_at = null, pause_reason = null,
              current_pick_no = total_picks + 1
        where id = ${draft.id}::uuid`;
     await tx.league.update({
@@ -844,16 +951,22 @@ export class DraftService {
         status: string;
         current_pick_no: number;
         pick_deadline: Date | null;
+        clock_starts_at: Date | null;
         total_picks: number;
         server_now: Date;
       }[]
     >`update public.drafts set version = version + 1
        where id = ${ctx.draft.id}::uuid
        returning version, status::text, current_pick_no, pick_deadline,
-                 total_picks, clock_timestamp() as server_now`;
+                 clock_starts_at, total_picks, clock_timestamp() as server_now`;
     const current =
       row && ctx.teams.length > 0 && row.current_pick_no <= row.total_picks
-        ? currentPick(ctx, row.current_pick_no, row.pick_deadline)
+        ? currentPick(
+            ctx,
+            row.current_pick_no,
+            row.pick_deadline,
+            row.clock_starts_at,
+          )
         : null;
     await this.events.send(tx, ctx.league.id, event, {
       leagueId: ctx.league.id,
@@ -1001,12 +1114,14 @@ function currentPick(
   ctx: Ctx,
   pickNo: number,
   deadline: Date | null,
+  clockStartsAt: Date | null,
 ): CurrentPickDto {
   return {
     pickNo,
     round: draftRound(pickNo, ctx.teams.length),
     teamId: teamOnClock(ctx, pickNo).id,
     deadline: deadline?.toISOString() ?? null,
+    clockStartsAt: deadline ? (clockStartsAt?.toISOString() ?? null) : null,
   };
 }
 
@@ -1014,11 +1129,20 @@ function turnMs(league: League, team: Team): number {
   return isAutoTeam(team) ? AUTO_TEAM_PICK_MS : league.pickSeconds * 1000;
 }
 
-/** Prazo a partir do relógio do banco, nunca do Node. */
-async function setDeadline(tx: Tx, draftId: string, ms: number): Promise<void> {
+/**
+ * Prazo a partir do relógio do banco, nunca do Node. O cronômetro começa
+ * depois de announceMs (anúncio da escolha anterior).
+ */
+async function setDeadline(
+  tx: Tx,
+  draftId: string,
+  ms: number,
+  announceMs = 0,
+): Promise<void> {
   await tx.$executeRaw`
     update public.drafts
-       set pick_deadline = clock_timestamp() + ${ms} * interval '1 millisecond'
+       set clock_starts_at = clock_timestamp() + ${announceMs} * interval '1 millisecond',
+           pick_deadline = clock_timestamp() + ${announceMs + ms} * interval '1 millisecond'
      where id = ${draftId}::uuid`;
 }
 
@@ -1247,9 +1371,19 @@ async function readState(db: Tx, league: League): Promise<DraftStateDto> {
     totalPicks: started ? draft.totalPicks : 0,
     currentPick:
       ctx && (status === 'live' || status === 'paused') && teams.length > 0
-        ? currentPick(ctx, ctx.draft.currentPickNo, ctx.draft.pickDeadline)
+        ? currentPick(
+            ctx,
+            ctx.draft.currentPickNo,
+            ctx.draft.pickDeadline,
+            ctx.draft.clockStartsAt,
+          )
         : null,
     pausedRemainingMs: draft?.pausedRemainingMs ?? null,
+    pauseReason:
+      status === 'paused'
+        ? ((draft?.pauseReason as DraftStateDto['pauseReason']) ?? null)
+        : null,
+    roundBreak: league.draftRoundBreak,
     serverNow: now!.now.toISOString(),
     orderDrawnAt: draft?.orderDrawnAt?.toISOString() ?? null,
     order: started || draft?.orderDrawnAt ? orderDto(teams) : [],

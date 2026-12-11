@@ -62,6 +62,7 @@ interface State {
     round: number;
     teamId: string;
     deadline: string | null;
+    clockStartsAt: string | null;
   } | null;
   order: {
     slot: number;
@@ -79,6 +80,9 @@ interface State {
   totalPicks: number;
   serverNow: string;
   pausedRemainingMs: number | null;
+  pauseReason: string | null;
+  roundBreak: boolean;
+  teams: { teamId: string; ready: boolean }[];
 }
 
 describe('draft ao vivo (banco)', () => {
@@ -115,9 +119,17 @@ describe('draft ao vivo (banco)', () => {
   });
 
   /** Liga com n times (u0 comissário + u1..u(n-1)). */
-  async function league(n: number, opts: { pickSeconds?: number } = {}) {
+  async function league(
+    n: number,
+    opts: { pickSeconds?: number; roundBreak?: boolean } = {},
+  ) {
     const owners = users.slice(1, n).map((u) => u.id);
     const l = await seedLeague(db, fx, users[0]!.id, owners, { size: 12 });
+    // A pausa entre rodadas fica desligada nos testes que não são dela.
+    await db.query('update leagues set draft_round_break = $2 where id = $1', [
+      l.leagueId,
+      opts.roundBreak ?? false,
+    ]);
     if (opts.pickSeconds) {
       await db.query('update leagues set pick_seconds = $2 where id = $1', [
         l.leagueId,
@@ -1077,7 +1089,7 @@ describe('draft ao vivo (banco)', () => {
 
     it('"Estou pronto" é informativo e some do controle depois do início', async () => {
       const { leagueId, teamIds } = await league(4);
-      type Lobby = State & {
+      type Lobby = Omit<State, 'teams'> & {
         teams: { teamId: string; ready: boolean; readyAt: string | null }[];
       };
       let s = (await state(leagueId)) as Lobby;
@@ -1254,6 +1266,195 @@ describe('draft ao vivo (banco)', () => {
         .send({ pickNo: 1, playerId: '7d1b8f3e-0000-4000-8000-000000000000' })
         .expect(409);
       expect(await messages(leagueId)).toHaveLength(before);
+    });
+  });
+
+  describe('anúncio da escolha e pausa entre rodadas', () => {
+    /** Dono (índice em users) de um time. */
+    const ownerOf = (s: State, teamId: string) =>
+      users.findIndex(
+        (u) => u.id === s.order.find((o) => o.teamId === teamId)!.ownerId,
+      );
+
+    it('depois de uma escolha, o cronômetro da vez seguinte começa ~3 s depois', async () => {
+      const { leagueId } = await league(4, { pickSeconds: 30 });
+      await (await ordered(leagueId)).start().expect(200);
+      let s = await state(leagueId);
+      // A primeira vez não tem anúncio.
+      expect(
+        Date.parse(s.currentPick!.clockStartsAt!) - Date.parse(s.serverNow),
+      ).toBeLessThan(500);
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(ownerOnClock(s)))
+        .send({ pickNo: 1, playerId: await freePlayerFor(s) })
+        .expect(201);
+      s = await state(leagueId);
+      const starts = Date.parse(s.currentPick!.clockStartsAt!);
+      const now = Date.parse(s.serverNow);
+      expect(starts - now).toBeGreaterThan(2_000);
+      expect(starts - now).toBeLessThanOrEqual(3_000);
+      expect(Date.parse(s.currentPick!.deadline!) - starts).toBe(30_000);
+      // Já pode escolher durante o anúncio.
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(ownerOnClock(s)))
+        .send({ pickNo: 2, playerId: await freePlayerFor(s) })
+        .expect(201);
+    });
+
+    it('time automático escolhe só depois do anúncio', async () => {
+      const { leagueId } = await league(4);
+      await (await ordered(leagueId)).start().expect(200);
+      let s = await state(leagueId);
+      const second = s.order[1]!.teamId;
+      await db.query('update teams set auto_draft = true where id = $1', [
+        second,
+      ]);
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(ownerOnClock(s)))
+        .send({ pickNo: 1, playerId: await freePlayerFor(s) })
+        .expect(201);
+      s = await state(leagueId);
+      expect(s.currentPick!.teamId).toBe(second);
+      // O prazo do automático é o fim do anúncio.
+      expect(s.currentPick!.deadline).toBe(s.currentPick!.clockStartsAt);
+      await clock.tick();
+      expect((await state(leagueId)).currentPick!.pickNo).toBe(2);
+    });
+
+    it('pausa no fim da rodada; todos prontos começam a próxima', async () => {
+      const { leagueId } = await league(4, { roundBreak: true });
+      await (await ordered(leagueId)).start().expect(200);
+      let s = await state(leagueId);
+      expect(s.roundBreak).toBe(true);
+      for (let i = 0; i < 4; i++) {
+        await http
+          .post(`/v1/leagues/${leagueId}/draft/picks`)
+          .set(auth(ownerOnClock(s)))
+          .send({ pickNo: i + 1, playerId: await freePlayerFor(s) })
+          .expect(201);
+        s = await state(leagueId);
+      }
+      expect(s).toMatchObject({
+        status: 'paused',
+        pauseReason: 'round_break',
+        pausedRemainingMs: 30_000,
+      });
+      expect(s.currentPick).toMatchObject({ pickNo: 5, round: 2 });
+      expect(s.currentPick!.deadline).toBeNull();
+      const ev = await messages(leagueId);
+      expect(ev.at(-1)).toMatchObject({
+        event: 'draft_paused',
+        payload: { reason: 'round_break', finishedRound: 1, nextRound: 2 },
+      });
+      // O relógio não escolhe na pausa.
+      await clock.tick();
+      expect((await state(leagueId)).picks).toHaveLength(4);
+      // Ninguém escolhe na pausa.
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(ownerOnClock(s)))
+        .send({ pickNo: 5, playerId: await freePlayerFor(s) })
+        .expect(409);
+
+      // Pronto: os quatro times. O último a marcar começa a rodada.
+      const teamIds = s.order.map((o) => o.teamId);
+      for (const [i, teamId] of teamIds.entries()) {
+        const res = await http
+          .put(`/v1/teams/${teamId}/draft-ready`)
+          .set(auth(ownerOf(s, teamId)))
+          .send({ ready: true })
+          .expect(200);
+        expect(res.body.status).toBe(i < 3 ? 'paused' : 'live');
+      }
+      s = await state(leagueId);
+      expect(s.status).toBe('live');
+      expect(s.pauseReason).toBeNull();
+      // Tempo inteiro para a vez, e o pronto zera para a próxima pausa.
+      expect(
+        Date.parse(s.currentPick!.deadline!) - Date.parse(s.serverNow),
+      ).toBeGreaterThan(29_000);
+      expect(s.teams.every((t) => !t.ready)).toBe(true);
+      expect((await messages(leagueId)).at(-1)).toMatchObject({
+        event: 'draft_resumed',
+        payload: { by: 'all_ready', round: 2 },
+      });
+    });
+
+    it('time automático conta como pronto; comissário retoma sem esperar', async () => {
+      const { leagueId } = await league(4, { roundBreak: true });
+      await (await ordered(leagueId)).start().expect(200);
+      let s = await state(leagueId);
+      for (let i = 0; i < 4; i++) {
+        await expire(leagueId);
+        await clock.tick();
+      }
+      s = await state(leagueId);
+      expect(s.pauseReason).toBe('round_break');
+      // Comissário retoma sem ninguém pronto.
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/resume`)
+        .set(auth(0))
+        .expect(200);
+      s = await state(leagueId);
+      expect(s.status).toBe('live');
+
+      // Fim da 2ª rodada com um time no automático: os outros três bastam.
+      // (Escolhas pela API: mais uma por tempo esgotado ligaria o modo
+      // automático de todos, e sem ninguém fora dele a pausa não acontece.)
+      for (let i = 0; i < 4; i++) {
+        await http
+          .post(`/v1/leagues/${leagueId}/draft/picks`)
+          .set(auth(ownerOnClock(s)))
+          .send({
+            pickNo: s.currentPick!.pickNo,
+            playerId: await freePlayerFor(s),
+          })
+          .expect(201);
+        s = await state(leagueId);
+      }
+      s = await state(leagueId);
+      expect(s.pauseReason).toBe('round_break');
+      const [a, b, c, d] = s.order.map((o) => o.teamId);
+      await db.query('update teams set auto_draft = true where id = $1', [a]);
+      for (const teamId of [b!, c!, d!]) {
+        await http
+          .put(`/v1/teams/${teamId}/draft-ready`)
+          .set(auth(ownerOf(s, teamId)))
+          .send({ ready: true })
+          .expect(200);
+      }
+      expect((await state(leagueId)).status).toBe('live');
+    });
+
+    it('comissário desliga a pausa no meio do draft', async () => {
+      const { leagueId } = await league(4, { roundBreak: true });
+      await (await ordered(leagueId)).start().expect(200);
+      await http
+        .patch(`/v1/leagues/${leagueId}`)
+        .set(auth(1))
+        .send({ draftRoundBreak: false })
+        .expect(403);
+      await http
+        .patch(`/v1/leagues/${leagueId}`)
+        .set(auth(0))
+        .send({ draftRoundBreak: false })
+        .expect(200);
+      // Outras regras continuam travadas.
+      await http
+        .patch(`/v1/leagues/${leagueId}`)
+        .set(auth(0))
+        .send({ pickSeconds: 45 })
+        .expect(409);
+      for (let i = 0; i < 5; i++) {
+        await expire(leagueId);
+        await clock.tick();
+      }
+      const s = await state(leagueId);
+      expect(s).toMatchObject({ status: 'live', roundBreak: false });
+      expect(s.picks).toHaveLength(5);
     });
   });
 });

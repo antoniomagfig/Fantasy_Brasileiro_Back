@@ -26,6 +26,7 @@ const settingsFields = {
   playoffFormat: z.enum(['semi', 'quarters']),
   pickSeconds: z.number().int().min(MIN_PICK_SECONDS).max(MAX_PICK_SECONDS),
   rosterSize: z.number().int().min(MIN_ROSTER_SIZE).max(MAX_ROSTER_SIZE),
+  draftRoundBreak: z.boolean(),
 };
 
 export const createLeagueSchema = z.strictObject({
@@ -36,6 +37,7 @@ export const createLeagueSchema = z.strictObject({
   playoffFormat: settingsFields.playoffFormat.default('semi'),
   pickSeconds: settingsFields.pickSeconds.default(DEFAULT_PICK_SECONDS),
   rosterSize: settingsFields.rosterSize.default(DEFAULT_ROSTER_SIZE),
+  draftRoundBreak: settingsFields.draftRoundBreak.default(true),
 });
 export type CreateLeagueInput = z.infer<typeof createLeagueSchema>;
 
@@ -47,6 +49,7 @@ export const updateLeagueSchema = z
     playoffFormat: settingsFields.playoffFormat.optional(),
     pickSeconds: settingsFields.pickSeconds.optional(),
     rosterSize: settingsFields.rosterSize.optional(),
+    draftRoundBreak: settingsFields.draftRoundBreak.optional(),
   })
   .refine((v) => Object.keys(v).length > 0, 'envie ao menos um campo');
 export type UpdateLeagueInput = z.infer<typeof updateLeagueSchema>;
@@ -141,6 +144,13 @@ export class CreateLeagueDto {
       'Jogadores no elenco: 11 titulares + 4 a 7 reservas. É o número de escolhas de cada time no draft e o teto do elenco na free agency (contratações sem limite por rodada). Só muda antes do draft.',
   })
   rosterSize?: number;
+
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'Pausa no fim de cada rodada do draft: a próxima começa quando o comissário retoma ou quando todos marcam pronto. Pode mudar até no meio do draft.',
+  })
+  draftRoundBreak?: boolean;
 }
 
 export class UpdateLeagueDto {
@@ -166,6 +176,13 @@ export class UpdateLeagueDto {
       'Jogadores no elenco: 11 titulares + 4 a 7 reservas. É o número de escolhas de cada time no draft e o teto do elenco na free agency (contratações sem limite por rodada). Só muda antes do draft.',
   })
   rosterSize?: number;
+
+  @ApiPropertyOptional({
+    default: true,
+    description:
+      'Pausa no fim de cada rodada do draft: a próxima começa quando o comissário retoma ou quando todos marcam pronto. Pode mudar até no meio do draft.',
+  })
+  draftRoundBreak?: boolean;
 }
 
 export class ScoringValueDto {
@@ -240,6 +257,11 @@ export class LeagueSettingsDto {
 
   @ApiProperty({ example: 7, description: 'Reservas: rosterSize - 11' })
   benchSize: number;
+
+  @ApiProperty({
+    description: 'Pausa no fim de cada rodada do draft',
+  })
+  draftRoundBreak: boolean;
 }
 
 export class TeamDto {
