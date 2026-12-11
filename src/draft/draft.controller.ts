@@ -53,7 +53,7 @@ import { DraftService } from './draft.service.js';
 
 const uuid = new ParseUUIDPipe({ version: '4' });
 
-const REALTIME = `Eventos no canal privado do Supabase Realtime \`draft:{league_id}\` (broadcast; só membros da liga escutam): draft_order_drawn, draft_scheduled, draft_ready_changed, draft_started, pick_made, auto_draft_changed, draft_paused, draft_resumed, draft_finished. Todo evento leva leagueId, version (sobe a cada mudança), status, serverNow e currentPick. O app ignora evento com version menor que a que já tem e refaz o GET quando a version pula.`;
+const REALTIME = `Eventos no canal privado do Supabase Realtime \`draft:{league_id}\` (broadcast; só membros da liga escutam): draft_order_drawn, draft_scheduled, draft_ready_changed, draft_started, pick_made, auto_draft_changed, draft_paused, draft_resumed, draft_finished. Todo evento leva leagueId, version (sobe a cada mudança), status, serverNow e currentPick. Depois de cada escolha, currentPick.clockStartsAt fica uns 3 s à frente (anúncio de quem foi escolhido) e deadline já inclui esse tempo. Com roundBreak, a última escolha de cada rodada vem seguida de draft_paused {reason: round_break, finishedRound, nextRound}. O app ignora evento com version menor que a que já tem e refaz o GET quando a version pula.`;
 
 @ApiTags('draft')
 @ApiBearerAuth()
@@ -188,7 +188,8 @@ export class DraftController {
   @HttpCode(200)
   @ApiOperation({
     summary: 'Comissário retoma o draft',
-    description: 'A vez volta com o tempo que sobrava, no mínimo 5 s.',
+    description:
+      'A vez volta com o tempo que sobrava, no mínimo 5 s. Na pausa entre rodadas, começa a próxima rodada com o tempo inteiro.',
   })
   @ApiOkResponse({ type: DraftStateDto })
   @ApiForbiddenResponse({ type: ApiErrorDto })
@@ -252,7 +253,7 @@ export class DraftTeamsController {
   @ApiOperation({
     summary: '"Estou pronto" na sala de espera do draft (só o dono)',
     description:
-      'Só informativo: o comissário vê quem está pronto em teams[] do estado do draft, mas o draft começa na hora marcada ou quando o comissário manda, com ou sem todos prontos. Só antes do início. A sala recebe draft_ready_changed {teamId, ready, readyAt}. Quem está online fica no app, com Presence do Supabase Realtime no canal draft:{league_id}.',
+      'Antes do início, só informativo: o comissário vê quem está pronto em teams[] do estado do draft, mas o draft começa quando o comissário manda, com ou sem todos prontos. Na pausa entre rodadas (pauseReason round_break) também vale: quando todos os times com dono fora do modo automático estão prontos, a próxima rodada começa sozinha (draft_resumed com by all_ready); o pronto zera a cada pausa. Fora disso, 409 DRAFT_ALREADY_STARTED. A sala recebe draft_ready_changed {teamId, ready, readyAt}. Quem está online fica no app, com Presence do Supabase Realtime no canal draft:{league_id}.',
   })
   @ApiBody({ type: DraftReadyDto })
   @ApiOkResponse({ type: DraftStateDto })

@@ -16,9 +16,16 @@ export type PositionCounts = Record<Position, number>;
 export const PICK_GRACE_MS = 1_000;
 /**
  * Prazo da vez de um time em modo automático (ou abandonado). Somado à
- * tolerância, ele escolhe cerca de 1 s depois de a vez chegar.
+ * tolerância e ao anúncio da escolha anterior, ele escolhe cerca de 4 s
+ * depois da escolha anterior.
  */
 export const AUTO_TEAM_PICK_MS = 0;
+/**
+ * Anúncio da escolha: depois de cada escolha, a vez seguinte só começa a
+ * contar depois deste tempo, para a sala mostrar quem foi escolhido. Com
+ * times automáticos em sequência, dá uma escolha a cada 4 ou 5 s.
+ */
+export const PICK_ANNOUNCE_MS = 3_000;
 /** Ao retomar, a vez ganha pelo menos este tempo (S). */
 export const MIN_RESUME_MS = 5_000;
 /** Automáticas seguidas por tempo esgotado que ligam o modo automático. */

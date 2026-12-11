@@ -112,6 +112,7 @@ export class LeaguesService {
             playoffFormat: settings.playoffFormat,
             pickSeconds: settings.pickSeconds,
             rosterSize: settings.rosterSize,
+            draftRoundBreak: input.draftRoundBreak,
             inviteCode,
             tiebreakSeed: randomInt(2 ** 31 - 1),
           },
@@ -136,15 +137,18 @@ export class LeaguesService {
   ): Promise<LeagueDto> {
     await this.prisma.transaction(async (tx) => {
       const league = await this.lockForCommissioner(tx, user, leagueId);
-      const onlyName = Object.keys(input).every((k) => k === 'name');
-      if (onlyName && league.status !== 'setup') {
-        // O nome não mexe em regra nenhuma: muda até a liga acabar.
+      // O nome e a pausa entre rodadas do draft não mexem em regra da
+      // competição: mudam depois do setup (a pausa também no meio do draft).
+      const onlyLight = Object.keys(input).every(
+        (k) => k === 'name' || k === 'draftRoundBreak',
+      );
+      if (onlyLight && league.status !== 'setup') {
         if (league.status === 'finished') {
           throw ApiError.conflict('LEAGUE_FINISHED', 'A liga já terminou');
         }
         await tx.league.update({
           where: { id: leagueId },
-          data: { name: input.name },
+          data: { name: input.name, draftRoundBreak: input.draftRoundBreak },
         });
         return;
       }
@@ -156,6 +160,7 @@ export class LeaguesService {
         pickSeconds: input.pickSeconds ?? league.pickSeconds,
         rosterSize: input.rosterSize ?? league.rosterSize,
       };
+      const draftRoundBreak = input.draftRoundBreak ?? league.draftRoundBreak;
       const teams = await tx.team.count({ where: { leagueId } });
       if (settings.size < teams) {
         throw ApiError.conflict(
@@ -171,7 +176,7 @@ export class LeaguesService {
       assertSettings(settings, firstOpen);
       await tx.league.update({
         where: { id: leagueId },
-        data: { ...settings, name: input.name },
+        data: { ...settings, draftRoundBreak, name: input.name },
       });
     });
     return this.get(user, leagueId);
@@ -683,6 +688,7 @@ function toLeagueDto(l: LeagueWithTeams, userId: string): LeagueDto {
       pickSeconds: l.pickSeconds,
       rosterSize: l.rosterSize,
       benchSize: benchSize(l.rosterSize),
+      draftRoundBreak: l.draftRoundBreak,
     },
     teams: l.teams.map((t) => toTeamDto(t, l.commissionerId, userId)),
     championTeamId: l.championTeamId,

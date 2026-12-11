@@ -150,6 +150,14 @@ export class CurrentPickDto {
       'Hora do servidor em que a vez expira; nulo com o draft pausado. Corrija pelo serverNow.',
   })
   deadline: string | null;
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'Quando o cronômetro da vez começa. Até lá a sala anuncia a escolha anterior (cerca de 3 s); o time na vez já pode escolher. Nulo com o draft pausado.',
+  })
+  clockStartsAt: string | null;
 }
 
 export class DraftPickDto {
@@ -217,6 +225,19 @@ export class DraftStateDto {
     description: 'Tempo que sobrava na vez quando o draft foi pausado',
   })
   pausedRemainingMs: number | null;
+  @ApiProperty({
+    enum: ['commissioner', 'no_players', 'round_break'],
+    nullable: true,
+    type: String,
+    description:
+      'Motivo da pausa: commissioner (pausou), no_players (sem jogador para a escolha automática) ou round_break (fim de rodada: a próxima começa quando o comissário retoma ou quando todos os times com dono marcam pronto em PUT teams/:id/draft-ready). Nulo fora da pausa.',
+  })
+  pauseReason: 'commissioner' | 'no_players' | 'round_break' | null;
+  @ApiProperty({
+    description:
+      'A liga pausa o draft no fim de cada rodada (configuração draftRoundBreak)',
+  })
+  roundBreak: boolean;
   @ApiProperty({
     format: 'date-time',
     description: 'Relógio do servidor, para o app corrigir o cronômetro',
