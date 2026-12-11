@@ -76,6 +76,12 @@ export class MeDto {
   @ApiProperty({ type: ProfileDto })
   profile: ProfileDto;
 
+  @ApiProperty({
+    description:
+      'Admin da plataforma (ADMIN_USER_IDS): abre e fecha o mercado de todas as ligas',
+  })
+  isAdmin: boolean;
+
   @ApiProperty({ type: [MyLeagueDto] })
   leagues: MyLeagueDto[];
 }

@@ -100,27 +100,26 @@ export interface RoundWindow extends WindowState {
 }
 
 /**
- * Estado da janela pelo relógio do banco. Com `lock`, a próxima rodada fica
+ * Estado da janela pelo relógio do banco e pelo modo global do mercado. Com `lock`, a próxima rodada fica
  * travada para leitura (for share) até o fim da transação: o job da trava
  * pega for update na mesma linha, então uma contratação em andamento
  * termina antes da trava e uma que chega depois encontra a rodada travada.
  */
 export async function roundWindow(
   db: Tx,
-  league: { id: string; seasonId: string; marketMode: MarketMode },
+  seasonId: string,
   lock = false,
 ): Promise<RoundWindow> {
-  const { seasonId } = league;
-  // Com lock, relê o modo com for share: o comissário muda o modo com for
-  // update na liga, então uma contratação em andamento termina antes da
-  // mudança e uma que chega depois já vê o modo novo.
-  const mode = lock
-    ? ((
-        await db.$queryRaw<{ market_mode: MarketMode }[]>`
-          select market_mode::text as market_mode from public.leagues
-           where id = ${league.id}::uuid for share`
-      )[0]?.market_mode ?? league.marketMode)
-    : league.marketMode;
+  // Modo global do mercado (admin). Com lock, for share: o admin muda o
+  // modo com for update na mesma linha, então uma contratação em andamento
+  // termina antes da mudança e uma que chega depois já vê o modo novo.
+  const modeRows = lock
+    ? await db.$queryRaw<{ mode: MarketMode }[]>`
+        select mode::text as mode from public.market_settings
+         where id for share`
+    : await db.$queryRaw<{ mode: MarketMode }[]>`
+        select mode::text as mode from public.market_settings where id`;
+  const mode: MarketMode = modeRows[0]?.mode ?? 'auto';
   const next = lock
     ? await db.$queryRaw<{ id: string; locks_at: Date | null }[]>`
         select id, locks_at from public.rounds

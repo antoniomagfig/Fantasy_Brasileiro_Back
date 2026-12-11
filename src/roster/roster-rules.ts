@@ -14,17 +14,18 @@ export const FREE_AGENTS_MAX_PAGE = 200;
 // ---------------------------------------------------------------------------
 
 /**
- * Controle do mercado pelo comissário. auto segue o calendário; open abre
- * antes do horário fixo depois do fechamento da rodada; closed fecha até o
- * comissário mudar de novo. Rodada em andamento fecha em qualquer modo: o
- * elenco não pode divergir da escalação travada.
+ * Controle global do mercado (todas as ligas), só para os admins da
+ * plataforma. auto segue o calendário; open abre antes do horário fixo
+ * depois do fechamento da rodada; closed fecha até o admin mudar de novo.
+ * Rodada em andamento fecha em qualquer modo: o elenco não pode divergir da
+ * escalação travada.
  */
 export const MARKET_MODES = ['auto', 'open', 'closed'] as const;
 export type MarketMode = (typeof MARKET_MODES)[number];
 
 export type WindowClosedReason =
-  /** O comissário fechou o mercado da liga. */
-  | 'COMMISSIONER_CLOSED'
+  /** O admin fechou o mercado (vale para todas as ligas). */
+  | 'ADMIN_CLOSED'
   /** Há rodada travada ou ao vivo na temporada. */
   | 'ROUND_IN_PROGRESS'
   /** A rodada fechou e a janela abre no horário fixo (fa_opens_at). */
@@ -40,7 +41,7 @@ export interface WindowInput {
   next: { locksAt: Date | null } | null;
   /** fa_opens_at da última rodada fechada, se houver. */
   lastOpensAt: Date | null;
-  /** Modo escolhido pelo comissário (padrão auto). */
+  /** Modo global escolhido pelo admin (padrão auto). */
   mode?: MarketMode;
 }
 
@@ -59,7 +60,7 @@ export interface WindowState {
  * travada ou ao vivo, fica fechada. Antes da primeira rodada fechada (logo
  * depois do draft), está aberta.
  *
- * O comissário pode fechar a qualquer momento (closed) ou abrir sem esperar
+ * O admin pode fechar a qualquer momento (closed) ou abrir sem esperar
  * o horário fixo (open). Rodada em andamento e fim da temporada continuam
  * fechando em qualquer modo.
  */
@@ -69,7 +70,7 @@ export function freeAgencyWindow(input: WindowInput): WindowState {
   if (mode === 'closed') {
     return {
       open: false,
-      reason: 'COMMISSIONER_CLOSED',
+      reason: 'ADMIN_CLOSED',
       opensAt: null,
       closesAt,
     };
@@ -98,8 +99,8 @@ export function freeAgencyWindow(input: WindowInput): WindowState {
 
 export function describeWindowClosed(reason: WindowClosedReason): string {
   switch (reason) {
-    case 'COMMISSIONER_CLOSED':
-      return 'O comissário fechou o mercado da liga';
+    case 'ADMIN_CLOSED':
+      return 'O mercado está fechado pela administração do jogo';
     case 'ROUND_IN_PROGRESS':
       return 'A free agency fecha enquanto a rodada está em andamento';
     case 'NOT_OPEN_YET':

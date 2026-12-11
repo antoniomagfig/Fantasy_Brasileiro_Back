@@ -684,7 +684,6 @@ function toLeagueDto(l: LeagueWithTeams, userId: string): LeagueDto {
       rosterSize: l.rosterSize,
       benchSize: benchSize(l.rosterSize),
     },
-    marketMode: l.marketMode,
     teams: l.teams.map((t) => toTeamDto(t, l.commissionerId, userId)),
     championTeamId: l.championTeamId,
     createdAt: l.createdAt.toISOString(),

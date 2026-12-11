@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { z } from 'zod';
 import type { AuthUser } from '../auth/auth-user.js';
+import type { Env } from '../config/env.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { Profile } from '../generated/prisma/client.js';
 import type {
@@ -21,7 +23,10 @@ export const toProfileDto = (p: Profile): ProfileDto => ({
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService<Env, true>,
+  ) {}
 
   /**
    * Perfil do usuário. O trigger do cadastro no Supabase Auth cria o
@@ -71,6 +76,9 @@ export class UsersService {
     });
     return {
       profile: toProfileDto(profile),
+      isAdmin: this.config
+        .get('ADMIN_USER_IDS', { infer: true })
+        .includes(user.id.toLowerCase()),
       leagues: leagues.map((l) => ({
         id: l.id,
         name: l.name,

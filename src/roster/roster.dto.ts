@@ -130,7 +130,7 @@ export class FreeAgencyWindowDto {
 
   @ApiProperty({
     enum: [
-      'COMMISSIONER_CLOSED',
+      'ADMIN_CLOSED',
       'ROUND_IN_PROGRESS',
       'NOT_OPEN_YET',
       'NO_OPEN_ROUND',
@@ -144,7 +144,7 @@ export class FreeAgencyWindowDto {
   @ApiProperty({
     enum: ['auto', 'open', 'closed'],
     description:
-      'Modo escolhido pelo comissário: auto segue o calendário, open abre sem esperar o horário fixo, closed fecha até ele mudar',
+      'Modo global escolhido pelo admin: auto segue o calendário, open abre sem esperar o horário fixo, closed fecha até ele mudar',
   })
   mode: string;
 

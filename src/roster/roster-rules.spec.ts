@@ -10,7 +10,7 @@ const at = (iso: string) => new Date(iso);
 const NOW = at('2026-06-10T15:00:00Z');
 
 describe('freeAgencyWindow', () => {
-  it('comissário fecha: fechada mesmo com a janela do calendário aberta', () => {
+  it('admin fecha: fechada mesmo com a janela do calendário aberta', () => {
     expect(
       freeAgencyWindow({
         now: NOW,
@@ -19,10 +19,10 @@ describe('freeAgencyWindow', () => {
         lastOpensAt: null,
         mode: 'closed',
       }),
-    ).toMatchObject({ open: false, reason: 'COMMISSIONER_CLOSED' });
+    ).toMatchObject({ open: false, reason: 'ADMIN_CLOSED' });
   });
 
-  it('comissário abre: não espera o horário fixo', () => {
+  it('admin abre: não espera o horário fixo', () => {
     expect(
       freeAgencyWindow({
         now: NOW,
@@ -34,7 +34,7 @@ describe('freeAgencyWindow', () => {
     ).toMatchObject({ open: true, reason: null });
   });
 
-  it('comissário abre, mas rodada em andamento continua fechando', () => {
+  it('admin abre, mas rodada em andamento continua fechando', () => {
     expect(
       freeAgencyWindow({
         now: NOW,

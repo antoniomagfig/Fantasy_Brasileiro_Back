@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { AuthUser } from '../auth/auth-user.js';
 import { ApiError } from '../common/api-error.js';
 import { leagueTopic } from '../competition/competition.events.js';
-import { isLeagueMember } from '../competition/lineup.service.js';
-import { PrismaService } from '../database/prisma.service.js';
+import type { Env } from '../config/env.js';
+import { PrismaService, type Tx } from '../database/prisma.service.js';
 import { notify } from '../notifications/notify.js';
 import { marketChangedNote } from '../notifications/push-messages.js';
 import { windowDto } from './free-agency.service.js';
@@ -14,70 +15,80 @@ import type { FreeAgencyWindowDto } from './roster.dto.js';
 const DAY_MS = 86_400_000;
 
 /**
- * Controle manual do mercado pelo comissário. O modo vale para a free
- * agency (contratar e dispensar) e para o aceite de trocas; propor troca
- * continua liberado. A escalação não depende do modo: trava sempre antes do
- * primeiro jogo da rodada.
+ * Controle global do mercado, só para os admins da plataforma
+ * (ADMIN_USER_IDS). O modo vale para todas as ligas: free agency (contratar
+ * e dispensar) e aceite de trocas; propor troca continua liberado. A
+ * escalação não depende do modo: trava sempre antes do primeiro jogo da
+ * rodada.
  */
 @Injectable()
 export class MarketService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: ConfigService<Env, true>,
+  ) {}
 
-  async get(user: AuthUser, leagueId: string): Promise<FreeAgencyWindowDto> {
+  isAdmin(userId: string): boolean {
+    return this.config
+      .get('ADMIN_USER_IDS', { infer: true })
+      .includes(userId.toLowerCase());
+  }
+
+  /** Estado do mercado na temporada atual (qualquer usuário logado). */
+  async get(): Promise<FreeAgencyWindowDto> {
     const db = this.prisma.db;
-    const league = await db.league.findUnique({ where: { id: leagueId } });
-    if (!league || !(await isLeagueMember(db, leagueId, user.id))) {
-      throw ApiError.notFound('Liga não encontrada');
-    }
-    return windowDto(await roundWindow(db, league));
+    return windowDto(await roundWindow(db, await currentSeasonId(db)));
   }
 
   async setMode(
     user: AuthUser,
-    leagueId: string,
     mode: MarketMode,
   ): Promise<FreeAgencyWindowDto> {
+    if (!this.isAdmin(user.id)) {
+      throw ApiError.forbidden(
+        'Só a administração do jogo abre e fecha o mercado',
+      );
+    }
     return this.prisma.transaction(async (tx) => {
       // for update: contratações em andamento (for share em roundWindow)
       // terminam antes, e as seguintes já leem o modo novo.
-      await tx.$queryRaw`
-        select id from public.leagues where id = ${leagueId}::uuid for update`;
-      const league = await tx.league.findUnique({ where: { id: leagueId } });
-      if (!league || !(await isLeagueMember(tx, leagueId, user.id))) {
-        throw ApiError.notFound('Liga não encontrada');
-      }
-      if (league.commissionerId !== user.id) {
-        throw ApiError.forbidden('Só o comissário abre e fecha o mercado');
-      }
-      if (league.status === 'finished') {
-        throw ApiError.conflict('LEAGUE_FINISHED', 'A liga já terminou');
-      }
-      const before = await roundWindow(tx, league);
-      if (league.marketMode === mode) return windowDto(before);
-      await tx.league.update({
-        where: { id: leagueId },
-        data: { marketMode: mode },
+      const [current] = await tx.$queryRaw<{ mode: MarketMode }[]>`
+        select mode::text as mode from public.market_settings
+         where id for update`;
+      const seasonId = await currentSeasonId(tx);
+      const before = await roundWindow(tx, seasonId);
+      if (current?.mode === mode) return windowDto(before);
+      await tx.marketSetting.upsert({
+        where: { id: true },
+        create: { id: true, mode, updatedBy: user.id },
+        update: { mode, updatedBy: user.id },
       });
-      const after = await roundWindow(tx, { ...league, marketMode: mode });
+      const after = await roundWindow(tx, seasonId);
       const dto = windowDto(after);
-      await sendRosterEvent(tx, leagueTopic(leagueId), 'market_changed', {
-        leagueId,
-        window: dto,
+      // Cada liga em andamento recebe o evento e, se o mercado de fato abriu
+      // ou fechou, os donos de time recebem a notificação.
+      const leagues = await tx.league.findMany({
+        where: { seasonId, status: { in: ['regular', 'playoffs'] } },
+        select: {
+          id: true,
+          name: true,
+          teams: {
+            where: { ownerId: { not: null } },
+            select: { ownerId: true },
+          },
+        },
       });
-      const active =
-        league.status === 'regular' || league.status === 'playoffs';
-      if (active && before.open !== after.open) {
-        const owners = await tx.team.findMany({
-          where: { leagueId, ownerId: { not: null } },
-          select: { ownerId: true },
+      for (const league of leagues) {
+        await sendRosterEvent(tx, leagueTopic(league.id), 'market_changed', {
+          leagueId: league.id,
+          window: dto,
         });
+        if (before.open === after.open) continue;
         await notify(
           tx,
-          owners
-            .map((o) => o.ownerId)
-            .filter((id) => id !== league.commissionerId),
+          league.teams.map((t) => t.ownerId),
           marketChangedNote({
-            leagueId,
+            leagueId: league.id,
             leagueName: league.name,
             open: after.open,
           }),
@@ -87,4 +98,18 @@ export class MarketService {
       return dto;
     });
   }
+}
+
+async function currentSeasonId(db: Tx): Promise<string> {
+  const season = await db.season.findFirst({
+    where: { isCurrent: true },
+    select: { id: true },
+  });
+  if (!season) {
+    throw ApiError.conflict(
+      'SEASON_NOT_SYNCED',
+      'A temporada atual ainda não foi sincronizada',
+    );
+  }
+  return season.id;
 }

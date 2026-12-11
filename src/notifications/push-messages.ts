@@ -274,7 +274,7 @@ export function leagueDeletedNote(p: {
   });
 }
 
-/** Comissário abriu ou fechou o mercado (só quando o estado efetivo muda). */
+/** Admin abriu ou fechou o mercado (só quando o estado efetivo muda). */
 export function marketChangedNote(p: {
   leagueId: string;
   leagueName: string;
@@ -284,8 +284,8 @@ export function marketChangedNote(p: {
     kind: 'market_changed',
     title: p.open ? 'Mercado aberto' : 'Mercado fechado',
     body: p.open
-      ? `O comissário abriu o mercado de ${p.leagueName}: já dá para contratar, dispensar e aceitar trocas.`
-      : `O comissário fechou o mercado de ${p.leagueName}: contratações, dispensas e aceites de troca ficam parados até ele abrir.`,
+      ? `${p.leagueName}: o mercado abriu. Já dá para contratar, dispensar e aceitar trocas.`
+      : `${p.leagueName}: o mercado fechou. Contratações, dispensas e aceites de troca ficam parados até ele reabrir.`,
     data: { url: `/liga/${p.leagueId}?aba=mercado`, leagueId: p.leagueId },
   });
 }
