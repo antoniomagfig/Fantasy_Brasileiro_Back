@@ -11,6 +11,7 @@ import {
   describeWindowClosed,
   freeAgencyWindow,
   type LineupEntry,
+  type MarketMode,
   repairLineup,
   type WindowState,
 } from './roster-rules.js';
@@ -23,7 +24,8 @@ export type RosterEvent =
   | 'trade_proposed'
   | 'trade_accepted'
   | 'trade_rejected'
-  | 'trade_cancelled';
+  | 'trade_cancelled'
+  | 'market_changed';
 
 /**
  * Publica no Realtime dentro da transação (só sai se ela confirmar).
@@ -94,6 +96,7 @@ export interface RoundWindow extends WindowState {
   /** Próxima rodada a travar: é a rodada da janela nas transações. */
   nextRoundId: string | null;
   now: Date;
+  mode: MarketMode;
 }
 
 /**
@@ -104,9 +107,20 @@ export interface RoundWindow extends WindowState {
  */
 export async function roundWindow(
   db: Tx,
-  seasonId: string,
+  league: { id: string; seasonId: string; marketMode: MarketMode },
   lock = false,
 ): Promise<RoundWindow> {
+  const { seasonId } = league;
+  // Com lock, relê o modo com for share: o comissário muda o modo com for
+  // update na liga, então uma contratação em andamento termina antes da
+  // mudança e uma que chega depois já vê o modo novo.
+  const mode = lock
+    ? ((
+        await db.$queryRaw<{ market_mode: MarketMode }[]>`
+          select market_mode::text as market_mode from public.leagues
+           where id = ${league.id}::uuid for share`
+      )[0]?.market_mode ?? league.marketMode)
+    : league.marketMode;
   const next = lock
     ? await db.$queryRaw<{ id: string; locks_at: Date | null }[]>`
         select id, locks_at from public.rounds
@@ -132,8 +146,14 @@ export async function roundWindow(
     roundsInProgress: row!.in_progress,
     next: next[0] ? { locksAt: next[0].locks_at } : null,
     lastOpensAt: row!.last_opens_at,
+    mode,
   });
-  return { ...state, nextRoundId: next[0]?.id ?? null, now: row!.now };
+  return {
+    ...state,
+    nextRoundId: next[0]?.id ?? null,
+    now: row!.now,
+    mode,
+  };
 }
 
 export function windowClosedError(window: WindowState): ApiError {

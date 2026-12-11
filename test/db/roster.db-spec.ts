@@ -363,6 +363,96 @@ describe('free agency e trocas (banco)', () => {
       expect(ok.body.window.open).toBe(true);
     });
 
+    it('comissário abre antes do horário fixo, fecha e volta ao automático', async () => {
+      const market = (i: number, mode: string) =>
+        http.put(`/v1/leagues/${leagueId}/market`).set(auth(i)).send({ mode });
+      await market(1, 'closed').expect(403);
+      await market(0, 'fechado').expect(400);
+
+      await db.query(
+        `update rounds set fa_opens_at = now() + interval '2 hours' where id = $1`,
+        [fx.roundIds[0]],
+      );
+      let res = await market(0, 'open').expect(200);
+      expect(res.body).toMatchObject({
+        open: true,
+        mode: 'open',
+        reason: null,
+      });
+      const league = await http
+        .get(`/v1/leagues/${leagueId}`)
+        .set(auth(1))
+        .expect(200);
+      expect(league.body.marketMode).toBe('open');
+
+      res = await market(0, 'closed').expect(200);
+      expect(res.body).toMatchObject({
+        open: false,
+        mode: 'closed',
+        reason: 'COMMISSIONER_CLOSED',
+      });
+      const blocked = await drop(1, roster[1]!.MEI[3]!).expect(409);
+      expect(blocked.body.code).toBe('WINDOW_CLOSED');
+      expect(blocked.body.details[0].reason).toBe('COMMISSIONER_CLOSED');
+      const state = await http
+        .get(`/v1/leagues/${leagueId}/market`)
+        .set(auth(2))
+        .expect(200);
+      expect(state.body.reason).toBe('COMMISSIONER_CLOSED');
+
+      // Os outros donos foram avisados da abertura e do fechamento.
+      const { rows: notes } = await db.query<{ title: string }>(
+        `select title from notifications
+          where user_id = $1 and kind = 'market_changed' order by created_at`,
+        [users[1]!.id],
+      );
+      expect(notes.map((n) => n.title)).toEqual([
+        'Mercado aberto',
+        'Mercado fechado',
+      ]);
+      const { rows: mine } = await db.query(
+        `select 1 from notifications where user_id = $1 and kind = 'market_changed'`,
+        [users[0]!.id],
+      );
+      expect(mine).toHaveLength(0);
+      const { rows: events } = await db.query(
+        `select 1 from realtime.messages where topic = $1 and event = 'market_changed'`,
+        [`league:${leagueId}`],
+      );
+      expect(events.length).toBeGreaterThanOrEqual(2);
+
+      // Automático: volta a esperar o horário fixo.
+      res = await market(0, 'auto').expect(200);
+      expect(res.body).toMatchObject({ open: false, reason: 'NOT_OPEN_YET' });
+      await db.query(
+        `update rounds set fa_opens_at = now() - interval '1 minute' where id = $1`,
+        [fx.roundIds[0]],
+      );
+      res = await market(0, 'auto').expect(200);
+      expect(res.body.open).toBe(true);
+    });
+
+    it('rodada em andamento fecha mesmo com o mercado aberto pelo comissário', async () => {
+      await http
+        .put(`/v1/leagues/${leagueId}/market`)
+        .set(auth(0))
+        .send({ mode: 'open' })
+        .expect(200);
+      await db.query(`update rounds set status = 'locked' where id = $1`, [
+        fx.roundIds[1],
+      ]);
+      const res = await drop(0, roster[0]!.MEI[3]!).expect(409);
+      expect(res.body.details[0].reason).toBe('ROUND_IN_PROGRESS');
+      await db.query(`update rounds set status = 'scheduled' where id = $1`, [
+        fx.roundIds[1],
+      ]);
+      await http
+        .put(`/v1/leagues/${leagueId}/market`)
+        .set(auth(0))
+        .send({ mode: 'auto' })
+        .expect(200);
+    });
+
     it('avisa a liga pelo Realtime', async () => {
       const { rows } = await db.query<{ event: string }>(
         `select event from realtime.messages where topic = $1`,

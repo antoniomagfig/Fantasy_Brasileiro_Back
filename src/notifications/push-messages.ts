@@ -15,7 +15,8 @@ export type NotificationKind =
   | 'draft_started'
   | 'team_joined'
   | 'team_removed'
-  | 'league_deleted';
+  | 'league_deleted'
+  | 'market_changed';
 
 export interface NotificationContent {
   kind: NotificationKind;
@@ -270,5 +271,21 @@ export function leagueDeletedNote(p: {
     title: 'Liga excluída',
     body: `O comissário excluiu ${p.leagueName}. Os times e o histórico da liga foram apagados.`,
     data: { url: '/' },
+  });
+}
+
+/** Comissário abriu ou fechou o mercado (só quando o estado efetivo muda). */
+export function marketChangedNote(p: {
+  leagueId: string;
+  leagueName: string;
+  open: boolean;
+}): NotificationContent {
+  return finish({
+    kind: 'market_changed',
+    title: p.open ? 'Mercado aberto' : 'Mercado fechado',
+    body: p.open
+      ? `O comissário abriu o mercado de ${p.leagueName}: já dá para contratar, dispensar e aceitar trocas.`
+      : `O comissário fechou o mercado de ${p.leagueName}: contratações, dispensas e aceites de troca ficam parados até ele abrir.`,
+    data: { url: `/liga/${p.leagueId}?aba=mercado`, leagueId: p.leagueId },
   });
 }

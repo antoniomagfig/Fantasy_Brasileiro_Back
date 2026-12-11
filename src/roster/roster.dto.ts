@@ -5,6 +5,7 @@ import { PlayerDto } from '../sports/sports.dto.js';
 import {
   FREE_AGENTS_MAX_PAGE,
   FREE_AGENTS_PAGE,
+  MARKET_MODES,
   MAX_TRADE_SIDE,
 } from './roster-rules.js';
 
@@ -26,6 +27,16 @@ export const freeAgentsQuerySchema = z.strictObject({
   offset: z.coerce.number().int().min(0).default(0),
 });
 export type FreeAgentsQuery = z.infer<typeof freeAgentsQuerySchema>;
+
+export const marketModeSchema = z.strictObject({
+  mode: z.enum(MARKET_MODES),
+});
+export type MarketModeInput = z.infer<typeof marketModeSchema>;
+
+export class MarketModeDto {
+  @ApiProperty({ enum: MARKET_MODES })
+  mode: 'auto' | 'open' | 'closed';
+}
 
 export const signSchema = z.strictObject({
   addPlayerId: z.uuid(),
@@ -118,12 +129,24 @@ export class FreeAgencyWindowDto {
   open: boolean;
 
   @ApiProperty({
-    enum: ['ROUND_IN_PROGRESS', 'NOT_OPEN_YET', 'NO_OPEN_ROUND'],
+    enum: [
+      'COMMISSIONER_CLOSED',
+      'ROUND_IN_PROGRESS',
+      'NOT_OPEN_YET',
+      'NO_OPEN_ROUND',
+    ],
     nullable: true,
     type: String,
     description: 'Por que está fechada',
   })
   reason: string | null;
+
+  @ApiProperty({
+    enum: ['auto', 'open', 'closed'],
+    description:
+      'Modo escolhido pelo comissário: auto segue o calendário, open abre sem esperar o horário fixo, closed fecha até ele mudar',
+  })
+  mode: string;
 
   @ApiProperty({
     type: String,

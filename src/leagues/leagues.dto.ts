@@ -308,6 +308,13 @@ export class LeagueDto {
   @ApiProperty({ type: LeagueSettingsDto })
   settings: LeagueSettingsDto;
 
+  @ApiProperty({
+    enum: ['auto', 'open', 'closed'],
+    description:
+      'Mercado escolhido pelo comissário (PUT /v1/leagues/{id}/market): auto segue o calendário',
+  })
+  marketMode: 'auto' | 'open' | 'closed';
+
   @ApiProperty({ type: [TeamDto] })
   teams: TeamDto[];
 

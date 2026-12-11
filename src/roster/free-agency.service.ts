@@ -95,7 +95,7 @@ export class FreeAgencyService {
         skip: query.offset,
       }),
       db.player.count({ where }),
-      roundWindow(db, league.seasonId),
+      roundWindow(db, league),
     ]);
     return {
       window: windowDto(window),
@@ -217,7 +217,7 @@ export class FreeAgencyService {
     }
     const { league } = team;
     assertMoveAllowed(league, team, addId ? 'add' : 'drop');
-    const window = await roundWindow(tx, league.seasonId, true);
+    const window = await roundWindow(tx, league, true);
     if (!window.open) throw windowClosedError(window);
 
     const roster = await tx.rosterSlot.findMany({
@@ -370,6 +370,7 @@ export class FreeAgencyService {
 export function windowDto(w: RoundWindow): FreeAgencyWindowDto {
   return {
     open: w.open,
+    mode: w.mode,
     reason: w.reason,
     opensAt: w.opensAt?.toISOString() ?? null,
     closesAt: w.closesAt?.toISOString() ?? null,
