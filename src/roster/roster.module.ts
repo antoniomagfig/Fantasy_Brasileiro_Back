@@ -8,5 +8,6 @@ import { TradesService } from './trades.service.js';
 @Module({
   controllers: [FreeAgencyController, TradesController],
   providers: [FreeAgencyService, MarketService, TradesService],
+  exports: [MarketService],
 })
 export class RosterModule {}

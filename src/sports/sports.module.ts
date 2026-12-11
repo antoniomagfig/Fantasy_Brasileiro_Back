@@ -11,5 +11,6 @@ import { SyncService } from './sync.service.js';
   imports: [DataModule, CompetitionModule],
   controllers: [SportsController, BrasileiraoController, InternalController],
   providers: [SyncService, SyncScheduler],
+  exports: [SyncService],
 })
 export class SportsModule {}

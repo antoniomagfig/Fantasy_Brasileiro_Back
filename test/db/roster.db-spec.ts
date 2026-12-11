@@ -403,6 +403,47 @@ describe('free agency e trocas (banco)', () => {
         }
       });
 
+      it('painel do admin: retrato do servidor e operações, só para admin', async () => {
+        await http.get('/v1/admin/overview').set(auth(1)).expect(403);
+        await http.post('/v1/admin/rounds/tick').set(auth(1)).expect(403);
+        const res = await http
+          .get('/v1/admin/overview')
+          .set(auth(0))
+          .expect(200);
+        expect(res.body).toMatchObject({
+          environment: {
+            nodeEnv: 'test',
+            replay: false,
+            serviceKeyConfigured: true,
+            admins: 1,
+            syncCron: null,
+          },
+          clocks: { draftMs: 0, roundsMs: 0, pushMs: 0 },
+          market: { mode: 'auto' },
+        });
+        expect(res.body.season.rounds).toBeDefined();
+        expect(res.body.leagues.regular).toBeGreaterThanOrEqual(1);
+        // Nenhum segredo sai no painel.
+        expect(JSON.stringify(res.body)).not.toContain(SERVICE_KEY);
+        expect(JSON.stringify(res.body)).not.toContain(JWT_SECRET);
+
+        const tick = await http
+          .post('/v1/admin/rounds/tick')
+          .set(auth(0))
+          .expect(200);
+        expect(tick.body).toHaveProperty('locked');
+        const replay = await http
+          .post('/v1/admin/replay/advance')
+          .set(auth(0))
+          .expect(403);
+        expect(replay.body.code).toBe('REPLAY_DISABLED');
+        await http
+          .post('/v1/admin/replay/reset')
+          .set(auth(0))
+          .send({ from: 0 })
+          .expect(400);
+      });
+
       it('só admin muda; /v1/me diz quem é admin', async () => {
         await market(1, 'closed').expect(403);
         await market(0, 'fechado').expect(400);
