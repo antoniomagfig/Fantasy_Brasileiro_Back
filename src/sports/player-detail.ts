@@ -8,6 +8,11 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
  * Ficha do jogador na temporada: jogo a jogo, com os scouts e os pontos pela
  * tabela da liga (ou a padrão). Mesma conta da pontuação das rodadas: só
  * valem os scouts da posição do jogador e jogo adiado não pontua.
+ *
+ * Só entram rodadas que já começaram para o jogo (status diferente de
+ * scheduled). No modo replay os scouts da temporada inteira já estão no
+ * banco, mas as rodadas à frente da avançada continuam scheduled: sem esse
+ * filtro a ficha mostraria pontos de rodadas que ainda "não aconteceram".
  */
 export async function playerDetail(
   db: PrismaClient,
@@ -49,6 +54,7 @@ export async function playerDetail(
     db.match.findMany({
       where: {
         seasonId: player.seasonId,
+        round: { status: { not: 'scheduled' } },
         OR: [
           ...(player.clubId
             ? [{ homeClubId: player.clubId }, { awayClubId: player.clubId }]
@@ -74,6 +80,7 @@ export async function playerDetail(
 
   let total = 0;
   let played = 0;
+  const totals = new Map<string, number>();
   const rounds: PlayerRoundDto[] = matches
     .sort(
       (a, b) =>
@@ -113,6 +120,11 @@ export async function playerDetail(
       const didPlay = !postponed && Boolean(appearance?.played);
       if (points !== null) total += points;
       if (didPlay) played += 1;
+      if (!postponed) {
+        for (const s of scouts) {
+          totals.set(s.code, (totals.get(s.code) ?? 0) + s.qty);
+        }
+      }
       return {
         round: m.round.number,
         matchId: m.id,
@@ -153,6 +165,17 @@ export async function playerDetail(
     totalPoints: round2(total),
     roundsPlayed: played,
     average: played > 0 ? round2(total / played) : null,
+    scoutTotals: [...totals]
+      .sort(([a], [b]) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
+      .map(([code, qty]) => {
+        const type = types.get(code);
+        return {
+          code,
+          shortCode: type?.shortCode ?? code,
+          name: type?.name ?? code,
+          qty,
+        };
+      }),
     rounds,
   };
 }

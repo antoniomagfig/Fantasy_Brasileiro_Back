@@ -129,6 +129,13 @@ export class PlayerScoutDto {
   points: number;
 }
 
+export class PlayerScoutTotalDto {
+  @ApiProperty({ example: 'GOAL' }) code: string;
+  @ApiProperty({ example: 'G' }) shortCode: string;
+  @ApiProperty({ example: 'Gol' }) name: string;
+  @ApiProperty({ example: 7 }) qty: number;
+}
+
 export class PlayerRoundDto {
   @ApiProperty({ example: 38 }) round: number;
   @ApiProperty({ format: 'uuid' }) matchId: string;
@@ -183,9 +190,15 @@ export class PlayerDetailDto {
   @ApiProperty({ nullable: true, type: Number, example: 8.73 })
   average: number | null;
   @ApiProperty({
+    type: [PlayerScoutTotalDto],
+    description:
+      'Soma de cada scout nas rodadas já disputadas (sem jogo adiado), na ordem da tabela de scouts. Scout zerado não aparece.',
+  })
+  scoutTotals: PlayerScoutTotalDto[];
+  @ApiProperty({
     type: [PlayerRoundDto],
     description:
-      'Jogos do clube na temporada (e os que o jogador fez por outro clube), da rodada mais recente para a mais antiga',
+      'Jogos do clube nas rodadas já disputadas ou em andamento (e os que o jogador fez por outro clube), da rodada mais recente para a mais antiga. Rodadas que ainda não começaram (status scheduled, inclusive as futuras no modo replay) ficam de fora.',
   })
   rounds: PlayerRoundDto[];
 }
