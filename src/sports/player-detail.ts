@@ -8,6 +8,11 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
  * Ficha do jogador na temporada: jogo a jogo, com os scouts e os pontos pela
  * tabela da liga (ou a padrão). Mesma conta da pontuação das rodadas: só
  * valem os scouts da posição do jogador e jogo adiado não pontua.
+ *
+ * Só entram rodadas que já começaram para o jogo (status diferente de
+ * scheduled). No modo replay os scouts da temporada inteira já estão no
+ * banco, mas as rodadas à frente da avançada continuam scheduled: sem esse
+ * filtro a ficha mostraria pontos de rodadas que ainda "não aconteceram".
  */
 export async function playerDetail(
   db: PrismaClient,
@@ -49,6 +54,7 @@ export async function playerDetail(
     db.match.findMany({
       where: {
         seasonId: player.seasonId,
+        round: { status: { not: 'scheduled' } },
         OR: [
           ...(player.clubId
             ? [{ homeClubId: player.clubId }, { awayClubId: player.clubId }]
@@ -65,6 +71,25 @@ export async function playerDetail(
       },
     }),
   ]);
+  // Próximos jogos do clube: só adversário, mando e data. No replay esses
+  // jogos já têm placar e scouts no banco, que não podem vazar.
+  const upcoming = player.clubId
+    ? await db.match.findMany({
+        where: {
+          seasonId: player.seasonId,
+          round: { status: 'scheduled' },
+          status: { not: 'postponed' },
+          OR: [{ homeClubId: player.clubId }, { awayClubId: player.clubId }],
+        },
+        orderBy: [{ round: { number: 'asc' } }, { kickoffAt: 'asc' }],
+        take: 3,
+        include: {
+          round: { select: { number: true } },
+          homeClub: { select: { shortName: true, badgeUrl: true } },
+          awayClub: { select: { shortName: true, badgeUrl: true } },
+        },
+      })
+    : [];
 
   const types = new Map(scoutTypes.map((s) => [s.code, s]));
   const order = new Map(scoutTypes.map((s, i) => [s.code, i]));
@@ -74,6 +99,7 @@ export async function playerDetail(
 
   let total = 0;
   let played = 0;
+  const totals = new Map<string, number>();
   const rounds: PlayerRoundDto[] = matches
     .sort(
       (a, b) =>
@@ -113,6 +139,11 @@ export async function playerDetail(
       const didPlay = !postponed && Boolean(appearance?.played);
       if (points !== null) total += points;
       if (didPlay) played += 1;
+      if (!postponed) {
+        for (const s of scouts) {
+          totals.set(s.code, (totals.get(s.code) ?? 0) + s.qty);
+        }
+      }
       return {
         round: m.round.number,
         matchId: m.id,
@@ -153,6 +184,29 @@ export async function playerDetail(
     totalPoints: round2(total),
     roundsPlayed: played,
     average: played > 0 ? round2(total / played) : null,
+    scoutTotals: [...totals]
+      .sort(([a], [b]) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
+      .map(([code, qty]) => {
+        const type = types.get(code);
+        return {
+          code,
+          shortCode: type?.shortCode ?? code,
+          name: type?.name ?? code,
+          qty,
+        };
+      }),
     rounds,
+    upcoming: upcoming.map((m) => {
+      const home = m.homeClubId === player.clubId;
+      const opponent = home ? m.awayClub : m.homeClub;
+      return {
+        round: m.round.number,
+        matchId: m.id,
+        home,
+        opponentShortName: opponent.shortName,
+        opponentBadgeUrl: opponent.badgeUrl,
+        kickoffAt: m.kickoffAt?.toISOString() ?? null,
+      };
+    }),
   };
 }
