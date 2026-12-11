@@ -149,14 +149,31 @@ describe('pontuação', () => {
 
   it('cada reserva entra uma vez só', () => {
     const starters = [p('a1', 'ATA', 0, false), p('a2', 'ATA', 0, false)];
-    const bench = [p('b1', 'ATA', -1), p('b2', 'ATA', 4)];
+    const bench = [p('b1', 'ATA', 2), p('b2', 'ATA', 4)];
     expect(teamScore(starters, bench, true)).toEqual({
-      points: 3,
+      points: 6,
       subs: [
         { out: 'a1', in: 'b2' },
         { out: 'a2', in: 'b1' },
       ],
     });
+  });
+
+  it('reserva com pontuação negativa ou zero não entra; titular fica com 0', () => {
+    const starters = [
+      p('a1', 'ATA', 0, false),
+      p('a2', 'ATA', 0, false),
+      p('m1', 'MEI', 0, false),
+    ];
+    const bench = [p('b1', 'ATA', -1.5), p('b2', 'ATA', 3), p('b3', 'MEI', 0)];
+    expect(teamScore(starters, bench, true)).toEqual({
+      points: 3,
+      subs: [{ out: 'a1', in: 'b2' }],
+    });
+    // Só negativos no banco: ninguém entra.
+    expect(
+      teamScore([p('a1', 'ATA', 0, false)], [p('b1', 'ATA', -2)], true),
+    ).toEqual({ points: 0, subs: [] });
   });
 
   it('vencedor: maior pontuação; empate e folga sem vencedor', () => {
