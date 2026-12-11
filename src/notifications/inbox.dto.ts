@@ -13,6 +13,7 @@ const KINDS: NotificationKind[] = [
   'team_joined',
   'team_removed',
   'league_deleted',
+  'market_changed',
 ];
 
 export const listNotificationsSchema = z.strictObject({
