@@ -37,6 +37,21 @@ export const envSchema = z
     /** Chave de serviço: autoriza as rotas /v1/internal (Bearer). */
     SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
     /**
+     * Admins da plataforma: ids de usuário (auth.users.id, o mesmo
+     * profile.id de GET /v1/me) separados por vírgula. Só eles abrem e
+     * fecham o mercado de todas as ligas. Vazio = ninguém.
+     */
+    ADMIN_USER_IDS: z
+      .string()
+      .default('')
+      .transform((v) =>
+        v
+          .split(',')
+          .map((id) => id.trim().toLowerCase())
+          .filter(Boolean),
+      )
+      .pipe(z.array(z.uuid())),
+    /**
      * Intervalo do relógio do draft (escolha automática e início agendado).
      * 0 desliga, por exemplo numa instância que só serve leitura.
      */

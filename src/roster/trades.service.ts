@@ -21,6 +21,7 @@ import {
   lockTeams,
   rewriteLineup,
   roundWindow,
+  windowClosedError,
   sendRosterEvent,
   teamTopic,
 } from './roster-moves.js';
@@ -279,6 +280,7 @@ export class TradesService {
     // Elenco só muda com a rodada aberta: a cópia congelada da rodada em
     // andamento não pode divergir do elenco.
     const window = await roundWindow(tx, league.seasonId, true);
+    if (window.reason === 'ADMIN_CLOSED') throw windowClosedError(window);
     if (
       window.reason === 'ROUND_IN_PROGRESS' ||
       window.reason === 'NO_OPEN_ROUND'

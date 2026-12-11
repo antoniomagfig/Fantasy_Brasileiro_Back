@@ -6,6 +6,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import {
@@ -28,14 +29,19 @@ import { ApiErrorDto } from '../common/api-error.js';
 import { ZodPipe } from '../common/zod.pipe.js';
 import { POSITIONS } from '../draft/draft-rules.js';
 import { FreeAgencyService } from './free-agency.service.js';
+import { MarketService } from './market.service.js';
 import { FREE_AGENTS_MAX_PAGE, MAX_TRADE_SIDE } from './roster-rules.js';
 import {
   DropDto,
   type DropInput,
   dropSchema,
+  FreeAgencyWindowDto,
   FreeAgentPageDto,
   type FreeAgentsQuery,
   freeAgentsQuerySchema,
+  MarketModeDto,
+  type MarketModeInput,
+  marketModeSchema,
   ProposeTradeDto,
   type ProposeTradeInput,
   proposeTradeSchema,
@@ -56,7 +62,7 @@ import { TradesService } from './trades.service.js';
 const uuid = new ParseUUIDPipe({ version: '4' });
 
 const WINDOW =
-  'A janela abre no horário fixo depois do fechamento da rodada (10h de Brasília) e fecha na trava da próxima rodada; durante a rodada fica fechada. Contratações por rodada são ilimitadas.';
+  'A janela abre no horário fixo depois do fechamento da rodada (10h de Brasília) e fecha na trava da próxima rodada; durante a rodada fica fechada. O admin da plataforma pode fechar o mercado de todas as ligas ou abrir sem esperar o horário fixo (PUT admin/market). Contratações por rodada são ilimitadas.';
 const MOVE_CONFLICTS =
   'WINDOW_CLOSED (details traz reason, opensAt e closesAt), PLAYER_TAKEN (outro time confirmou antes), PLAYER_BLOCKED (você dispensou há menos de 24 h), PLAYER_NOT_AVAILABLE, ROSTER_FULL, NOT_ON_ROSTER, TEAM_FROZEN (eliminado no mata-mata), LEAGUE_NOT_ACTIVE ou PHASE_NOT_ALLOWED';
 const ROSTER_EVENTS =
@@ -73,7 +79,39 @@ const TRADE_EVENTS =
 })
 @Controller('v1')
 export class FreeAgencyController {
-  constructor(private readonly freeAgency: FreeAgencyService) {}
+  constructor(
+    private readonly freeAgency: FreeAgencyService,
+    private readonly market: MarketService,
+  ) {}
+
+  @Get('market')
+  @ApiOperation({
+    summary: 'Estado do mercado',
+    description: `Se a free agency e o aceite de trocas estão liberados agora (vale para todas as ligas), por quê, e o modo global escolhido pelo admin. ${WINDOW}`,
+  })
+  @ApiOkResponse({ type: FreeAgencyWindowDto })
+  @ApiConflictResponse({ type: ApiErrorDto, description: 'SEASON_NOT_SYNCED' })
+  marketState(): Promise<FreeAgencyWindowDto> {
+    return this.market.get();
+  }
+
+  @Put('admin/market')
+  @ApiOperation({
+    summary: 'Admin abre ou fecha o mercado de todas as ligas',
+    description:
+      'Só para os admins da plataforma (ADMIN_USER_IDS). auto (padrão) segue o calendário. open abre sem esperar o horário fixo depois do fechamento da rodada. closed fecha contratações, dispensas e aceites de troca em todas as ligas até o admin mudar (propor troca continua liberado). Em qualquer modo, o mercado fecha enquanto a rodada está em andamento, e a escalação sempre trava antes do primeiro jogo. Realtime: market_changed no canal league:{league_id} de cada liga em andamento. Quando o mercado efetivamente abre ou fecha, os donos de time recebem notificação.',
+  })
+  @ApiBody({ type: MarketModeDto })
+  @ApiOkResponse({ type: FreeAgencyWindowDto })
+  @ApiBadRequestResponse({ type: ApiErrorDto })
+  @ApiForbiddenResponse({ type: ApiErrorDto, description: 'Não é admin' })
+  @ApiConflictResponse({ type: ApiErrorDto, description: 'SEASON_NOT_SYNCED' })
+  setMarket(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodPipe(marketModeSchema)) body: MarketModeInput,
+  ): Promise<FreeAgencyWindowDto> {
+    return this.market.setMode(user, body.mode);
+  }
 
   @Get('leagues/:id/free-agents')
   @ApiOperation({

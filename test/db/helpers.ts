@@ -18,8 +18,8 @@ export async function connect(): Promise<pg.Client> {
 export async function createAuthUser(
   db: pg.Client,
   name: string,
+  id: string = randomUUID(),
 ): Promise<string> {
-  const id = randomUUID();
   await db.query(
     `insert into auth.users (id, email, raw_user_meta_data)
      values ($1, $2, jsonb_build_object('name', $3::text))`,

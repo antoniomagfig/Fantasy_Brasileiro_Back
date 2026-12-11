@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'node:crypto';
 import { SignJWT } from 'jose';
 import type pg from 'pg';
 import request from 'supertest';
@@ -16,6 +17,8 @@ import {
 
 const JWT_SECRET = 'segredo-de-teste-com-mais-de-32-caracteres!!';
 const SERVICE_KEY = 'chave-de-servico-de-teste';
+/** Admin da plataforma (ADMIN_USER_IDS): o comissário da liga, r0. */
+const ADMIN_ID = randomUUID();
 
 async function token(sub: string) {
   return new SignJWT({ role: 'authenticated' })
@@ -81,6 +84,7 @@ describe('free agency e trocas (banco)', () => {
     process.env.DRAFT_CLOCK_MS = '0';
     process.env.ROUNDS_CLOCK_MS = '0';
     process.env.PUSH_CLOCK_MS = '0';
+    process.env.ADMIN_USER_IDS = ADMIN_ID;
     delete process.env.SUPABASE_URL;
     delete process.env.SYNC_CRON;
     vi.resetModules();
@@ -93,7 +97,11 @@ describe('free agency e trocas (banco)', () => {
     http = request(app.getHttpServer());
     db = await connect();
     for (let i = 0; i < 4; i++) {
-      const id = await createAuthUser(db, `r${i}`);
+      const id = await createAuthUser(
+        db,
+        `r${i}`,
+        i === 0 ? ADMIN_ID : undefined,
+      );
       users.push({ id, auth: await token(id) });
     }
     fx = await seedSports(db, 120);
@@ -361,6 +369,120 @@ describe('free agency e trocas (banco)', () => {
         .set(auth(0))
         .expect(200);
       expect(ok.body.window.open).toBe(true);
+    });
+
+    describe('mercado global (admin)', () => {
+      const market = (i: number, mode: string) =>
+        http.put('/v1/admin/market').set(auth(i)).send({ mode });
+      let previousCurrent: string | null = null;
+
+      beforeAll(async () => {
+        // GET/PUT do mercado olham a temporada atual: a deste teste vira a
+        // atual até o fim do bloco.
+        const { rows } = await db.query<{ id: string }>(
+          `select id from seasons where is_current`,
+        );
+        previousCurrent = rows[0]?.id ?? null;
+        await db.query(
+          `update seasons set is_current = false where is_current`,
+        );
+        await db.query(`update seasons set is_current = true where id = $1`, [
+          fx.seasonId,
+        ]);
+      });
+
+      afterAll(async () => {
+        await db.query(`update market_settings set mode = 'auto'`);
+        await db.query(`update seasons set is_current = false where id = $1`, [
+          fx.seasonId,
+        ]);
+        if (previousCurrent) {
+          await db.query(`update seasons set is_current = true where id = $1`, [
+            previousCurrent,
+          ]);
+        }
+      });
+
+      it('só admin muda; /v1/me diz quem é admin', async () => {
+        await market(1, 'closed').expect(403);
+        await market(0, 'fechado').expect(400);
+        const me = await http.get('/v1/me').set(auth(0)).expect(200);
+        expect(me.body.isAdmin).toBe(true);
+        const other = await http.get('/v1/me').set(auth(1)).expect(200);
+        expect(other.body.isAdmin).toBe(false);
+      });
+
+      it('admin abre antes do horário fixo, fecha e volta ao automático', async () => {
+        await db.query(
+          `update rounds set fa_opens_at = now() + interval '2 hours' where id = $1`,
+          [fx.roundIds[0]],
+        );
+        let res = await market(0, 'open').expect(200);
+        expect(res.body).toMatchObject({
+          open: true,
+          mode: 'open',
+          reason: null,
+        });
+
+        res = await market(0, 'closed').expect(200);
+        expect(res.body).toMatchObject({
+          open: false,
+          mode: 'closed',
+          reason: 'ADMIN_CLOSED',
+        });
+        const blocked = await drop(1, roster[1]!.MEI[3]!).expect(409);
+        expect(blocked.body.code).toBe('WINDOW_CLOSED');
+        expect(blocked.body.details[0].reason).toBe('ADMIN_CLOSED');
+        const state = await http.get('/v1/market').set(auth(2)).expect(200);
+        expect(state.body.reason).toBe('ADMIN_CLOSED');
+        const list = await http
+          .get(`/v1/leagues/${leagueId}/free-agents`)
+          .set(auth(2))
+          .expect(200);
+        expect(list.body.window).toMatchObject({ open: false, mode: 'closed' });
+
+        // Os donos de time foram avisados da abertura e do fechamento.
+        const { rows: notes } = await db.query<{ title: string }>(
+          `select title from notifications
+            where user_id = $1 and kind = 'market_changed' order by created_at`,
+          [users[1]!.id],
+        );
+        expect(notes.map((n) => n.title)).toEqual([
+          'Mercado aberto',
+          'Mercado fechado',
+        ]);
+        const { rows: events } = await db.query(
+          `select 1 from realtime.messages where topic = $1 and event = 'market_changed'`,
+          [`league:${leagueId}`],
+        );
+        expect(events.length).toBeGreaterThanOrEqual(2);
+
+        // Automático: volta a esperar o horário fixo.
+        res = await market(0, 'auto').expect(200);
+        expect(res.body).toMatchObject({
+          open: false,
+          reason: 'NOT_OPEN_YET',
+        });
+        await db.query(
+          `update rounds set fa_opens_at = now() - interval '1 minute' where id = $1`,
+          [fx.roundIds[0]],
+        );
+        res = await market(0, 'auto').expect(200);
+        expect(res.body.open).toBe(true);
+      });
+
+      it('rodada em andamento fecha mesmo com o mercado aberto pelo admin', async () => {
+        await market(0, 'open').expect(200);
+        await db.query(`update rounds set status = 'locked' where id = $1`, [
+          fx.roundIds[1],
+        ]);
+        const res = await drop(0, roster[0]!.MEI[3]!).expect(409);
+        expect(res.body.details[0].reason).toBe('ROUND_IN_PROGRESS');
+        await db.query(`update rounds set status = 'scheduled' where id = $1`, [
+          fx.roundIds[1],
+        ]);
+        await market(0, 'auto').expect(200);
+      });
     });
 
     it('avisa a liga pelo Realtime', async () => {

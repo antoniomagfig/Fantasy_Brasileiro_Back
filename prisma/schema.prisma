@@ -39,6 +39,15 @@ enum PlayoffFormat {
   @@map("playoff_format")
 }
 
+/// Mercado (free agency e aceite de trocas), controle global do admin.
+enum MarketMode {
+  auto
+  open
+  closed
+
+  @@map("market_mode")
+}
+
 enum RoundStatus {
   scheduled
   locked
@@ -198,6 +207,7 @@ enum NotificationKind {
   team_joined
   team_removed
   league_deleted
+  market_changed
 
   @@map("notification_kind")
 }
@@ -560,6 +570,19 @@ model League {
   @@index([commissionerId])
   @@index([seasonId])
   @@map("leagues")
+}
+
+/// Mercado global (todas as ligas): uma linha só (id = true). auto segue o
+/// calendário; open abre sem esperar o horário fixo depois do fechamento da
+/// rodada; closed fecha até o admin mudar. Rodada em andamento fecha em
+/// qualquer modo. Só os admins (ADMIN_USER_IDS) mudam, pela API.
+model MarketSetting {
+  id        Boolean    @id @default(true)
+  mode      MarketMode @default(auto)
+  updatedBy String?    @map("updated_by") @db.Uuid
+  updatedAt DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("market_settings")
 }
 
 model LeagueScoring {

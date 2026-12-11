@@ -370,6 +370,7 @@ export class FreeAgencyService {
 export function windowDto(w: RoundWindow): FreeAgencyWindowDto {
   return {
     open: w.open,
+    mode: w.mode,
     reason: w.reason,
     opensAt: w.opensAt?.toISOString() ?? null,
     closesAt: w.closesAt?.toISOString() ?? null,

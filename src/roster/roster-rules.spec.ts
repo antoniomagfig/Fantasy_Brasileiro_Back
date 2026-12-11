@@ -10,6 +10,42 @@ const at = (iso: string) => new Date(iso);
 const NOW = at('2026-06-10T15:00:00Z');
 
 describe('freeAgencyWindow', () => {
+  it('admin fecha: fechada mesmo com a janela do calendário aberta', () => {
+    expect(
+      freeAgencyWindow({
+        now: NOW,
+        roundsInProgress: 0,
+        next: { locksAt: at('2026-06-13T19:00:00Z') },
+        lastOpensAt: null,
+        mode: 'closed',
+      }),
+    ).toMatchObject({ open: false, reason: 'ADMIN_CLOSED' });
+  });
+
+  it('admin abre: não espera o horário fixo', () => {
+    expect(
+      freeAgencyWindow({
+        now: NOW,
+        roundsInProgress: 0,
+        next: { locksAt: at('2026-06-13T19:00:00Z') },
+        lastOpensAt: at('2026-06-11T13:00:00Z'),
+        mode: 'open',
+      }),
+    ).toMatchObject({ open: true, reason: null });
+  });
+
+  it('admin abre, mas rodada em andamento continua fechando', () => {
+    expect(
+      freeAgencyWindow({
+        now: NOW,
+        roundsInProgress: 1,
+        next: { locksAt: at('2026-06-20T19:00:00Z') },
+        lastOpensAt: null,
+        mode: 'open',
+      }),
+    ).toMatchObject({ open: false, reason: 'ROUND_IN_PROGRESS' });
+  });
+
   it('aberta antes da primeira rodada fechada (logo depois do draft)', () => {
     expect(
       freeAgencyWindow({
