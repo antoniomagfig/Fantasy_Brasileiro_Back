@@ -71,6 +71,25 @@ export async function playerDetail(
       },
     }),
   ]);
+  // Próximos jogos do clube: só adversário, mando e data. No replay esses
+  // jogos já têm placar e scouts no banco, que não podem vazar.
+  const upcoming = player.clubId
+    ? await db.match.findMany({
+        where: {
+          seasonId: player.seasonId,
+          round: { status: 'scheduled' },
+          status: { not: 'postponed' },
+          OR: [{ homeClubId: player.clubId }, { awayClubId: player.clubId }],
+        },
+        orderBy: [{ round: { number: 'asc' } }, { kickoffAt: 'asc' }],
+        take: 3,
+        include: {
+          round: { select: { number: true } },
+          homeClub: { select: { shortName: true, badgeUrl: true } },
+          awayClub: { select: { shortName: true, badgeUrl: true } },
+        },
+      })
+    : [];
 
   const types = new Map(scoutTypes.map((s) => [s.code, s]));
   const order = new Map(scoutTypes.map((s, i) => [s.code, i]));
@@ -177,5 +196,17 @@ export async function playerDetail(
         };
       }),
     rounds,
+    upcoming: upcoming.map((m) => {
+      const home = m.homeClubId === player.clubId;
+      const opponent = home ? m.awayClub : m.homeClub;
+      return {
+        round: m.round.number,
+        matchId: m.id,
+        home,
+        opponentShortName: opponent.shortName,
+        opponentBadgeUrl: opponent.badgeUrl,
+        kickoffAt: m.kickoffAt?.toISOString() ?? null,
+      };
+    }),
   };
 }

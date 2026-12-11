@@ -163,6 +163,19 @@ export class PlayerRoundDto {
   @ApiProperty({ type: [PlayerScoutDto] }) scouts: PlayerScoutDto[];
 }
 
+export class PlayerUpcomingDto {
+  @ApiProperty({ example: 12 }) round: number;
+  @ApiProperty({ format: 'uuid' }) matchId: string;
+  @ApiProperty({ description: 'O clube do jogador é o mandante' })
+  home: boolean;
+  @ApiProperty({ nullable: true, type: String, example: 'PAL' })
+  opponentShortName: string | null;
+  @ApiProperty({ nullable: true, type: String })
+  opponentBadgeUrl: string | null;
+  @ApiProperty({ nullable: true, type: String, format: 'date-time' })
+  kickoffAt: string | null;
+}
+
 export class PlayerOwnerDto {
   @ApiProperty({ format: 'uuid' }) teamId: string;
   @ApiProperty({ example: 'Time da Ana' }) teamName: string;
@@ -201,4 +214,10 @@ export class PlayerDetailDto {
       'Jogos do clube nas rodadas já disputadas ou em andamento (e os que o jogador fez por outro clube), da rodada mais recente para a mais antiga. Rodadas que ainda não começaram (status scheduled, inclusive as futuras no modo replay) ficam de fora.',
   })
   rounds: PlayerRoundDto[];
+  @ApiProperty({
+    type: [PlayerUpcomingDto],
+    description:
+      'Até 3 próximos jogos do clube (rodadas que ainda não começaram), sem placar nem scouts',
+  })
+  upcoming: PlayerUpcomingDto[];
 }

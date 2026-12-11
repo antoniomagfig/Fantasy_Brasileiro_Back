@@ -784,12 +784,21 @@ describe('API com banco (Cartola simulado)', () => {
       expect(before.body.totalPoints).toBe(0);
       expect(before.body.roundsPlayed).toBe(0);
       expect(before.body.scoutTotals).toEqual([]);
+      const next = before.body.upcoming.find(
+        (u: { round: number }) => u.round === 38,
+      );
+      expect(next).toBeDefined();
+      expect(next).not.toHaveProperty('homeScore');
+      expect(next).not.toHaveProperty('points');
 
       await roundStatus('closed');
       const standard = await http
         .get(`/v1/players/${scorer.player_id}`)
         .set(as('ana'))
         .expect(200);
+      expect(
+        standard.body.upcoming.some((u: { round: number }) => u.round === 38),
+      ).toBe(false);
       expect(standard.body.leagueId).toBeNull();
       expect(standard.body.owner).toBeNull();
       const r38 = standard.body.rounds.find(
