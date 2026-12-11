@@ -156,8 +156,10 @@ export interface TeamScore {
 /**
  * Total do time na rodada. Com withSubs (rodada fechada), o titular que não
  * entrou em campo é trocado pelo reserva da mesma posição que entrou e fez
- * mais pontos; cada reserva entra uma vez só (S do modelo). Empate de
- * pontos entre reservas: o de menor id, só para o resultado ser estável.
+ * mais pontos; cada reserva entra uma vez só (S do modelo). Só entra
+ * reserva com pontuação positiva: com 0 ou negativo ele fica no banco e o
+ * titular conta o que fez (0, por não ter jogado). Empate de pontos entre
+ * reservas: o de menor id, só para o resultado ser estável.
  */
 export function teamScore(
   starters: readonly ScoredPlayer[],
@@ -174,7 +176,11 @@ export function teamScore(
     }
     const sub = bench
       .filter(
-        (b) => b.position === s.position && b.played && !used.has(b.playerId),
+        (b) =>
+          b.position === s.position &&
+          b.played &&
+          b.points > 0 &&
+          !used.has(b.playerId),
       )
       .sort(
         (a, b) => b.points - a.points || a.playerId.localeCompare(b.playerId),
