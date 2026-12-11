@@ -96,7 +96,8 @@ export class AdminService {
         dataProvider: cfg('DATA_PROVIDER'),
         replay: cfg('SEASON_REPLAY'),
         swagger: cfg('SWAGGER_ENABLED'),
-        syncCron: cfg('SYNC_CRON') ?? null,
+        // Variável vazia chega como '' pelo process.env: conta como desligada.
+        syncCron: cfg('SYNC_CRON') || null,
         serviceKeyConfigured: Boolean(cfg('SUPABASE_SERVICE_ROLE_KEY')),
         admins: cfg('ADMIN_USER_IDS').length,
       },
