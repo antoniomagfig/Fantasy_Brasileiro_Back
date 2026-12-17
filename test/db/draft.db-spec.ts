@@ -1515,7 +1515,11 @@ describe('draft ao vivo (banco)', () => {
       expect(s.simulated).toBe(true);
       for (let i = 0; i < 4 * 18 && s.status !== 'done'; i++) {
         // Sem anúncio: o prazo é o início do cronômetro, já agora.
-        expect(s.currentPick!.deadline).toBe(s.currentPick!.clockStartsAt);
+        // (clock_timestamp() é lido duas vezes: pode diferir 1 ms.)
+        expect(
+          Date.parse(s.currentPick!.deadline!) -
+            Date.parse(s.currentPick!.clockStartsAt!),
+        ).toBeLessThanOrEqual(5);
         expect(
           Date.parse(s.currentPick!.deadline!) - Date.parse(s.serverNow),
         ).toBeLessThanOrEqual(0);
