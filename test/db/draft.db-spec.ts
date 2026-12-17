@@ -571,6 +571,9 @@ describe('draft ao vivo (banco)', () => {
             .send({ pickNo: 1, playerId }),
           clock.tick(),
         ]);
+        // Se a escolha do usuário travou o draft (e perdeu por tempo), o
+        // relógio pulou esse draft (skip locked): a volta seguinte escolhe.
+        await clock.tick();
         const { rows } = await db.query(
           `select pick_no, made_by from draft_picks where league_id = $1 order by pick_no`,
           [leagueId],
