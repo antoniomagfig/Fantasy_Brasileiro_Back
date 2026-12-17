@@ -132,6 +132,11 @@ export class DraftLobbyTeamDto {
   ready: boolean;
   @ApiProperty({ type: String, format: 'date-time', nullable: true })
   readyAt: string | null;
+  @ApiProperty({
+    description:
+      'Escolha automática ligada (ou time sem dono). Antes do início, é o "topo simular o draft": com todos ligados o draft roda sozinho (simulated).',
+  })
+  autoDraft: boolean;
 }
 
 export class CurrentPickDto {
@@ -238,6 +243,11 @@ export class DraftStateDto {
       'A liga pausa o draft no fim de cada rodada (configuração draftRoundBreak)',
   })
   roundBreak: boolean;
+  @ApiProperty({
+    description:
+      'Draft simulado: todos os times estão no automático. As escolhas saem sozinhas, uma a cada 1 a 2 s, pelos favoritos de cada um (depois o melhor disponível), sem anúncio de 3 s e sem pausa entre rodadas. Antes do início, diz se todos já toparam (o comissário ainda é quem começa). Basta um dono desligar a escolha automática para o ritmo normal voltar.',
+  })
+  simulated: boolean;
   @ApiProperty({
     format: 'date-time',
     description: 'Relógio do servidor, para o app corrigir o cronômetro',

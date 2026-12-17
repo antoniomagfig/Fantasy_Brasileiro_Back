@@ -82,7 +82,8 @@ interface State {
   pausedRemainingMs: number | null;
   pauseReason: string | null;
   roundBreak: boolean;
-  teams: { teamId: string; ready: boolean }[];
+  simulated: boolean;
+  teams: { teamId: string; ready: boolean; autoDraft: boolean }[];
 }
 
 describe('draft ao vivo (banco)', () => {
@@ -1090,7 +1091,12 @@ describe('draft ao vivo (banco)', () => {
     it('"Estou pronto" é informativo e some do controle depois do início', async () => {
       const { leagueId, teamIds } = await league(4);
       type Lobby = Omit<State, 'teams'> & {
-        teams: { teamId: string; ready: boolean; readyAt: string | null }[];
+        teams: {
+          teamId: string;
+          ready: boolean;
+          readyAt: string | null;
+          autoDraft: boolean;
+        }[];
       };
       let s = (await state(leagueId)) as Lobby;
       expect(s.teams).toHaveLength(4);
@@ -1455,6 +1461,136 @@ describe('draft ao vivo (banco)', () => {
       const s = await state(leagueId);
       expect(s).toMatchObject({ status: 'live', roundBreak: false });
       expect(s.picks).toHaveLength(5);
+    });
+  });
+
+  describe('draft simulado (todos no automático)', () => {
+    const autoDraft = (teamId: string, as: number, enabled: boolean) =>
+      http
+        .patch(`/v1/teams/${teamId}/auto-draft`)
+        .set(auth(as))
+        .send({ enabled })
+        .expect(200);
+
+    it('antes do início a sala vê quem topou; com todos, simulated', async () => {
+      const { leagueId, teamIds } = await league(4);
+      let s = await state(leagueId);
+      expect(s.simulated).toBe(false);
+      for (const [i, teamId] of teamIds.entries()) {
+        await autoDraft(teamId, i, true);
+        s = await state(leagueId);
+        expect(s.teams.find((t) => t.teamId === teamId)!.autoDraft).toBe(true);
+        expect(s.simulated).toBe(i === teamIds.length - 1);
+      }
+      expect((await messages(leagueId)).at(-1)).toMatchObject({
+        event: 'auto_draft_changed',
+        payload: { teamId: teamIds[3], autoDraft: true, simulated: true },
+      });
+      // Desfazer antes do início volta ao draft normal.
+      await autoDraft(teamIds[2]!, 2, false);
+      expect((await state(leagueId)).simulated).toBe(false);
+    });
+
+    it('roda sozinho pelos favoritos, sem anúncio e sem pausa entre rodadas', async () => {
+      const { leagueId, teamIds } = await league(4, { roundBreak: true });
+      // Favoritos do u1: dois atacantes conhecidos.
+      const { rows: fav } = await db.query<{ id: string }>(
+        `select id from players where season_id = $1 and position = 'ATA'
+          order by prev_season_points asc limit 2`,
+        [fx.seasonId],
+      );
+      await http
+        .put(`/v1/teams/${teamIds[1]}/draft-queue`)
+        .set(auth(1))
+        .send({ playerIds: fav.map((p) => p.id) })
+        .expect(200);
+      for (const [i, teamId] of teamIds.entries()) {
+        await autoDraft(teamId, i, true);
+      }
+      await (await ordered(leagueId)).start().expect(200);
+      let s = await state(leagueId);
+      expect(s.simulated).toBe(true);
+      for (let i = 0; i < 4 * 18 && s.status !== 'done'; i++) {
+        // Sem anúncio: o prazo é o início do cronômetro, já agora.
+        expect(s.currentPick!.deadline).toBe(s.currentPick!.clockStartsAt);
+        expect(
+          Date.parse(s.currentPick!.deadline!) - Date.parse(s.serverNow),
+        ).toBeLessThanOrEqual(0);
+        expect(s.status).toBe('live');
+        await expire(leagueId);
+        expect(await clock.tick()).toBeGreaterThan(0);
+        s = await state(leagueId);
+      }
+      expect(s.status).toBe('done');
+      expect(s.picks).toHaveLength(4 * 18);
+      const mine = s.picks
+        .filter((p) => p.teamId === teamIds[1])
+        .map((p) => p.playerId);
+      expect(mine).toEqual(expect.arrayContaining(fav.map((p) => p.id)));
+      const ev = await messages(leagueId);
+      expect(ev.some((e) => e.event === 'draft_paused')).toBe(false);
+    });
+
+    it('quem desliga na própria vez ganha o tempo inteiro; o ritmo normal volta', async () => {
+      const { leagueId, teamIds } = await league(4, { pickSeconds: 40 });
+      for (const [i, teamId] of teamIds.entries()) {
+        await autoDraft(teamId, i, true);
+      }
+      await (await ordered(leagueId)).start().expect(200);
+      await expire(leagueId);
+      await clock.tick();
+      let s = await state(leagueId);
+      expect(s.currentPick!.pickNo).toBe(2);
+      const onClock = s.currentPick!.teamId;
+      const owner = ownerOnClock(s);
+      await autoDraft(onClock, owner, false);
+      s = await state(leagueId);
+      expect(s.simulated).toBe(false);
+      expect(
+        Date.parse(s.currentPick!.deadline!) - Date.parse(s.serverNow),
+      ).toBeGreaterThan(39_000);
+      expect((await messages(leagueId)).at(-1)).toMatchObject({
+        event: 'auto_draft_changed',
+        payload: { teamId: onClock, autoDraft: false, simulated: false },
+      });
+      // O relógio não escolhe por ele; ele escolhe e a vez seguinte (de um
+      // time automático) espera o anúncio de novo.
+      await clock.tick();
+      expect((await state(leagueId)).picks).toHaveLength(1);
+      await http
+        .post(`/v1/leagues/${leagueId}/draft/picks`)
+        .set(auth(owner))
+        .send({ pickNo: 2, playerId: await freePlayerFor(s) })
+        .expect(201);
+      s = await state(leagueId);
+      expect(
+        Date.parse(s.currentPick!.clockStartsAt!) - Date.parse(s.serverNow),
+      ).toBeGreaterThan(2_000);
+    });
+
+    it('ligar o automático na pausa entre rodadas conta como pronto', async () => {
+      const { leagueId, teamIds } = await league(4, { roundBreak: true });
+      await (await ordered(leagueId)).start().expect(200);
+      let s = await state(leagueId);
+      for (let i = 0; i < 4; i++) {
+        await http
+          .post(`/v1/leagues/${leagueId}/draft/picks`)
+          .set(auth(ownerOnClock(s)))
+          .send({ pickNo: i + 1, playerId: await freePlayerFor(s) })
+          .expect(201);
+        s = await state(leagueId);
+      }
+      expect(s.pauseReason).toBe('round_break');
+      for (const [i, teamId] of teamIds.entries()) {
+        await autoDraft(teamId, i, true);
+        s = await state(leagueId);
+        expect(s.status).toBe(i < 3 ? 'paused' : 'live');
+      }
+      expect(s.simulated).toBe(true);
+      expect((await messages(leagueId)).at(-1)).toMatchObject({
+        event: 'draft_resumed',
+        payload: { by: 'all_ready', round: 2 },
+      });
     });
   });
 });

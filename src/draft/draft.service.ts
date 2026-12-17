@@ -55,6 +55,17 @@ interface Ctx {
 const isAutoTeam = (t: Pick<Team, 'autoDraft' | 'ownerId'>) =>
   t.autoDraft || t.ownerId === null;
 
+/**
+ * Draft simulado: todos os times estão no automático (cada dono ligou a
+ * escolha automática, e time sem dono já escolhe sozinho). Aí ninguém
+ * precisa ver o anúncio de cada escolha nem a pausa entre rodadas: as
+ * escolhas saem uma por volta do relógio (~1 a 2 s), pelos favoritos de
+ * cada um. Basta alguém desligar para o ritmo normal voltar na escolha
+ * seguinte.
+ */
+const isSimulated = (teams: Pick<Team, 'autoDraft' | 'ownerId'>[]) =>
+  teams.length > 0 && teams.every(isAutoTeam);
+
 const conflict = (code: ErrorCode, message: string) =>
   ApiError.conflict(code, message);
 
@@ -448,17 +459,25 @@ export class DraftService {
       ready,
       readyAt: row?.draft_ready_at?.toISOString() ?? null,
     });
+    if (ready) await this.resumeBreakIfAllReady(tx, ctx);
+    return readState(tx, league);
+  }
+
+  /**
+   * Na pausa entre rodadas, começa a próxima se ninguém mais é esperado:
+   * todo time com dono fora do automático já marcou pronto.
+   */
+  private async resumeBreakIfAllReady(tx: Tx, ctx: Ctx): Promise<void> {
     const waiting = await tx.team.count({
       where: {
-        leagueId: league.id,
+        leagueId: ctx.league.id,
         draftSlot: { not: null },
         ownerId: { not: null },
         autoDraft: false,
         draftReadyAt: null,
       },
     });
-    if (ready && waiting === 0) await this.resumeLocked(tx, ctx, 'all_ready');
-    return readState(tx, league);
+    if (waiting === 0) await this.resumeLocked(tx, ctx, 'all_ready');
   }
 
   async setAutoDraft(
@@ -484,11 +503,10 @@ export class DraftService {
           draft,
           teams: await orderedTeams(tx, league.id),
         };
-        if (
-          enabled &&
+        const onClock =
           draft.status === 'live' &&
-          teamOnClock(ctx, draft.currentPickNo).id === teamId
-        ) {
+          teamOnClock(ctx, draft.currentPickNo).id === teamId;
+        if (enabled && onClock) {
           // Na vez: escolhe logo, sem esperar o cronômetro inteiro (mas
           // depois do anúncio da escolha anterior).
           await tx.$executeRaw`
@@ -497,11 +515,50 @@ export class DraftService {
                      greatest(clock_starts_at, clock_timestamp())
                        + ${AUTO_TEAM_PICK_MS} * interval '1 millisecond')
              where id = ${draft.id}::uuid`;
+        } else if (!enabled && onClock) {
+          // Desligou na própria vez (por exemplo, para sair do draft
+          // simulado): ganha o tempo inteiro para escolher.
+          await tx.$executeRaw`
+            update public.drafts
+               set pick_deadline = greatest(pick_deadline,
+                     greatest(clock_starts_at, clock_timestamp())
+                       + ${league.pickSeconds * 1000} * interval '1 millisecond')
+             where id = ${draft.id}::uuid`;
         }
         await this.emit(tx, ctx, 'auto_draft_changed', {
           teamId,
           autoDraft: enabled,
+          simulated: isSimulated(ctx.teams),
         });
+        if (
+          enabled &&
+          draft.status === 'paused' &&
+          draft.pauseReason === 'round_break'
+        ) {
+          // Quem liga o automático na pausa deixa de ser esperado.
+          await this.resumeBreakIfAllReady(tx, ctx);
+        }
+      } else if (league.status === 'setup') {
+        // Antes do início: a sala vê quem topou simular o draft. O evento
+        // sobe drafts.version, então cria a linha se ainda não existe.
+        const row =
+          draft ??
+          (await tx.draft.create({
+            data: {
+              leagueId: league.id,
+              totalPicks: totalPicks(league.size, league.rosterSize),
+            },
+          }));
+        const lobby = await tx.team.findMany({
+          where: { leagueId: league.id },
+          select: { autoDraft: true, ownerId: true },
+        });
+        await this.emit(
+          tx,
+          { league, draft: row, teams: [] },
+          'auto_draft_changed',
+          { teamId, autoDraft: enabled, simulated: isSimulated(lobby) },
+        );
       }
       return { teamId, autoDraft: team.autoDraft };
     });
@@ -779,8 +836,8 @@ export class DraftService {
       if (
         ctx.league.draftRoundBreak &&
         nextRound !== pick.round &&
-        // Só com alguém para retomar: com todos no automático, segue direto.
-        ctx.teams.some((t) => !isAutoTeam(t))
+        // Só com alguém para retomar: no draft simulado, segue direto.
+        !isSimulated(ctx.teams)
       ) {
         // Fim da rodada: pausa até o comissário (ou todos prontos) começar
         // a próxima. A vez seguinte ganha o tempo inteiro.
@@ -807,7 +864,12 @@ export class DraftService {
         where: { id: draft.id },
         data: { currentPickNo: pickNo + 1 },
       });
-      await setDeadline(tx, draft.id, nextMs, PICK_ANNOUNCE_MS);
+      await setDeadline(
+        tx,
+        draft.id,
+        nextMs,
+        isSimulated(ctx.teams) ? 0 : PICK_ANNOUNCE_MS,
+      );
       await this.emit(tx, ctx, 'pick_made', { pick: pickPayload });
       // Na virada da cobra o mesmo time escolhe de novo: quem acabou de
       // escolher já está na sala e não precisa de aviso.
@@ -1384,6 +1446,10 @@ async function readState(db: Tx, league: League): Promise<DraftStateDto> {
         ? ((draft?.pauseReason as DraftStateDto['pauseReason']) ?? null)
         : null,
     roundBreak: league.draftRoundBreak,
+    simulated:
+      status === 'live' || status === 'paused'
+        ? isSimulated(teams)
+        : league.status === 'setup' && isSimulated(lobby),
     serverNow: now!.now.toISOString(),
     orderDrawnAt: draft?.orderDrawnAt?.toISOString() ?? null,
     order: started || draft?.orderDrawnAt ? orderDto(teams) : [],
@@ -1396,6 +1462,7 @@ async function readState(db: Tx, league: League): Promise<DraftStateDto> {
       isCommissioner: t.ownerId !== null && t.ownerId === league.commissionerId,
       ready: t.draftReadyAt !== null,
       readyAt: t.draftReadyAt?.toISOString() ?? null,
+      autoDraft: isAutoTeam(t),
     })),
     picks: picks.map(toPickDto),
   };
