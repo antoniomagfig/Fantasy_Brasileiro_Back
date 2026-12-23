@@ -53,7 +53,7 @@ import { DraftService } from './draft.service.js';
 
 const uuid = new ParseUUIDPipe({ version: '4' });
 
-const REALTIME = `Eventos no canal privado do Supabase Realtime \`draft:{league_id}\` (broadcast; só membros da liga escutam): draft_order_drawn, draft_scheduled, draft_ready_changed, draft_started, pick_made, auto_draft_changed, draft_paused, draft_resumed, draft_finished. Todo evento leva leagueId, version (sobe a cada mudança), status, serverNow e currentPick. Depois de cada escolha, currentPick.clockStartsAt fica uns 3 s à frente (anúncio de quem foi escolhido) e deadline já inclui esse tempo. Com roundBreak, a última escolha de cada rodada vem seguida de draft_paused {reason: round_break, finishedRound, nextRound}. O app ignora evento com version menor que a que já tem e refaz o GET quando a version pula.`;
+const REALTIME = `Eventos no canal privado do Supabase Realtime \`draft:{league_id}\` (broadcast; só membros da liga escutam): draft_order_drawn, draft_scheduled, draft_ready_changed, draft_started, pick_made, auto_draft_changed, draft_paused, draft_resumed, draft_finished. Todo evento leva leagueId, version (sobe a cada mudança), status, serverNow e currentPick. Depois de cada escolha, currentPick.clockStartsAt fica uns 3 s à frente (anúncio de quem foi escolhido) e deadline já inclui esse tempo (no draft simulado, sem anúncio). Com roundBreak (e fora do draft simulado), a última escolha de cada rodada vem seguida de draft_paused {reason: round_break, finishedRound, nextRound}. O app ignora evento com version menor que a que já tem e refaz o GET quando a version pula.`;
 
 @ApiTags('draft')
 @ApiBearerAuth()
@@ -273,7 +273,7 @@ export class DraftTeamsController {
   @ApiOperation({
     summary: 'Liga ou desliga o modo automático',
     description:
-      'Ligado: na sua vez o servidor escolhe por você em cerca de 1 s, sem esperar o cronômetro. Desligado: você tem pickSeconds para escolher; se o tempo acabar, o servidor escolhe do mesmo jeito (escolha automática por tempo esgotado), e o draft nunca para esperando ninguém. Nos dois casos a escolha automática pega o primeiro da sua fila (draft-queue) que ainda está livre e cabe numa formação; sem fila, o melhor disponível pela pontuação da temporada anterior (lesionado ou suspenso por último). Depois de 2 escolhas seguidas por tempo esgotado o modo liga sozinho, e sai quando você escolhe ou desliga.',
+      'Ligado: na sua vez o servidor escolhe por você em cerca de 1 s, sem esperar o cronômetro. Desligado: você tem pickSeconds para escolher; se o tempo acabar, o servidor escolhe do mesmo jeito (escolha automática por tempo esgotado), e o draft nunca para esperando ninguém. Nos dois casos a escolha automática pega o primeiro da sua fila (draft-queue) que ainda está livre e cabe numa formação; sem fila, o melhor disponível pela pontuação da temporada anterior (lesionado ou suspenso por último). Depois de 2 escolhas seguidas por tempo esgotado o modo liga sozinho, e sai quando você escolhe ou desliga. Vale antes do início também: quando todos os times estão no automático o draft é simulado (simulated no estado), com uma escolha a cada 1 a 2 s e sem pausa entre rodadas. Desligar na própria vez dá o tempo inteiro (pickSeconds) para escolher; ligar na pausa entre rodadas conta como pronto. A sala recebe auto_draft_changed {teamId, autoDraft, simulated}, também antes do início.',
   })
   @ApiBody({ type: AutoDraftDto })
   @ApiOkResponse({ type: AutoDraftResultDto })
