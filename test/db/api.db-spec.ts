@@ -764,10 +764,41 @@ describe('API com banco (Cartola simulado)', () => {
           where scout_code = 'GOAL' order by qty desc, player_id limit 1`,
       );
       const scorer = rows[0]!;
+      const roundStatus = (status: string) =>
+        db.query(
+          `update rounds set status = $1::round_status
+            where number = 38 and season_id in
+              (select season_id from players where id = $2)`,
+          [status, scorer.player_id],
+        );
+
+      // Rodada 38 ainda scheduled (como as futuras no replay): os scouts
+      // já estão no banco, mas a ficha não mostra nem soma nada dela.
+      const before = await http
+        .get(`/v1/players/${scorer.player_id}`)
+        .set(as('ana'))
+        .expect(200);
+      expect(
+        before.body.rounds.some((r: { round: number }) => r.round === 38),
+      ).toBe(false);
+      expect(before.body.totalPoints).toBe(0);
+      expect(before.body.roundsPlayed).toBe(0);
+      expect(before.body.scoutTotals).toEqual([]);
+      const next = before.body.upcoming.find(
+        (u: { round: number }) => u.round === 38,
+      );
+      expect(next).toBeDefined();
+      expect(next).not.toHaveProperty('homeScore');
+      expect(next).not.toHaveProperty('points');
+
+      await roundStatus('closed');
       const standard = await http
         .get(`/v1/players/${scorer.player_id}`)
         .set(as('ana'))
         .expect(200);
+      expect(
+        standard.body.upcoming.some((u: { round: number }) => u.round === 38),
+      ).toBe(false);
       expect(standard.body.leagueId).toBeNull();
       expect(standard.body.owner).toBeNull();
       const r38 = standard.body.rounds.find(
@@ -778,6 +809,11 @@ describe('API com banco (Cartola simulado)', () => {
       expect(goal).toMatchObject({ shortCode: 'G', qty: scorer.qty });
       expect(goal.points).toBe(scorer.qty * 8);
       expect(standard.body.roundsPlayed).toBeGreaterThanOrEqual(1);
+      expect(
+        standard.body.scoutTotals.find(
+          (s: { code: string }) => s.code === 'GOAL',
+        ),
+      ).toEqual({ code: 'GOAL', shortCode: 'G', name: 'Gol', qty: scorer.qty });
 
       // A liga pôs o gol a 10 e o jogador está no time da Ana.
       const { body: league } = await http
@@ -816,6 +852,7 @@ describe('API com banco (Cartola simulado)', () => {
         .get('/v1/players/00000000-0000-4000-8000-000000000000')
         .set(as('ana'))
         .expect(404);
+      await roundStatus('scheduled');
     });
   });
 });
